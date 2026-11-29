@@ -62,6 +62,54 @@ test("ticket signs in once with an HttpOnly SameSite=Strict cookie and cannot be
   expect(forged.status).toBe(401);
 });
 
+test("health probes have no session side effects and require the loopback Host", async () => {
+  const { host, calls } = start();
+  const ticket = host.issue();
+  const endpoint = `${host.origin}/healthz`;
+  const reply = await fetch(endpoint + new URL(ticket).search);
+  expect(reply.status).toBe(204);
+  expect(await reply.text()).toBe("");
+  expect(reply.headers.get("content-security-policy")).toBe(CSP);
+  expect(reply.headers.has("set-cookie")).toBe(false);
+  expect((await fetch(endpoint, { headers: { host: "foreign.invalid" } })).status).toBe(421);
+  expect((await fetch(endpoint, { method: "POST" })).status).toBe(401);
+  expect(calls).toEqual([]);
+  expect((await fetch(ticket, { redirect: "manual" })).status).toBe(303);
+  expect((await fetch(ticket, { redirect: "manual" })).status).toBe(401);
+});
+
+test("health probes leave the original idle deadline in place", async () => {
+  let now = 0;
+  let idle!: () => void;
+  const stopped = new Promise<void>((resolve) => { idle = resolve; });
+  const { host } = start({ now: () => now, idleMs: 120, onIdle: idle });
+  now = 90;
+  expect((await fetch(`${host.origin}/healthz`)).status).toBe(204);
+  now = 120;
+  await Promise.race([
+    stopped,
+    Bun.sleep(400).then(() => { throw new Error("health probe extended the idle deadline"); }),
+  ]);
+});
+
+test("--no-open --json prints one readiness line with a usable one-time URL", async () => {
+  const out: string[] = [], err: string[] = [];
+  const host = await run({
+    assets, argv: ["--no-open", "--json"], env: {}, open: async () => fakeProvider([]),
+    out: (line) => out.push(line), err: (line) => err.push(line), exit: () => {},
+  });
+  expect(host).not.toBeNull();
+  hosts.push(host!);
+  expect(out).toHaveLength(1);
+  expect(out[0]).not.toContain("\n");
+  expect(err).toEqual([]);
+  const { url, origin, pid } = JSON.parse(out[0]!);
+  expect(origin).toBe(host!.origin);
+  expect(new URL(url).origin).toBe(origin);
+  expect(pid).toBe(process.pid);
+  expect((await fetch(url, { redirect: "manual" })).status).toBe(303);
+});
+
 test("ticket expires after 5 minutes", async () => {
   let t = 1_000_000;
   const { host } = start({ now: () => t });
@@ -246,8 +294,8 @@ test("--help names the vault home the command serves", async () => {
 });
 
 test("command options refuse bad input with cause and next step", () => {
-  expect(parseArgs([])).toEqual({ port: 0, idleMs: 30 * 60_000, help: false });
-  expect(parseArgs(["--port", "8123", "--idle-minutes", "5"])).toEqual({ port: 8123, idleMs: 5 * 60_000, help: false });
+  expect(parseArgs([])).toEqual({ port: 0, idleMs: 30 * 60_000, help: false, json: false });
+  expect(parseArgs(["--port", "8123", "--idle-minutes", "5"])).toEqual({ port: 8123, idleMs: 5 * 60_000, help: false, json: false });
   expect(parseArgs(["--port", "99999"])).toEqual({ error: "--port needs a port number from 0 to 65535; got 99999" });
   expect(parseArgs(["--idle-minutes", "0"])).toEqual({ error: "--idle-minutes needs a whole number of minutes, 1 or more; got 0" });
   expect(parseArgs(["--bogus"])).toEqual({ error: "unknown option --bogus; run vmem-ui --help for the options" });
@@ -262,7 +310,7 @@ test("a port is decimal digits only, so an empty, spaced, hex or fractional valu
   expect(parseArgs(["--port", "8.5"])).toEqual(portError("8.5"));
   expect(parseArgs(["--port", "-1"])).toEqual(portError("-1"));
   expect(parseArgs(["--port"])).toEqual(portError(""));
-  expect(parseArgs(["--port", "0"])).toEqual({ port: 0, idleMs: 30 * 60_000, help: false });
+  expect(parseArgs(["--port", "0"])).toEqual({ port: 0, idleMs: 30 * 60_000, help: false, json: false });
   expect(parseArgs(["--idle-minutes", ""])).toEqual({ error: "--idle-minutes needs a whole number of minutes, 1 or more; got nothing" });
 });
 

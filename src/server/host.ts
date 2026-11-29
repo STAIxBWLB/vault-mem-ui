@@ -148,7 +148,7 @@ export function startHost(options: HostOptions): Host {
 
   const NOT_SIGNED_IN = "not signed in; open the link that vmem-ui printed, or restart vmem-ui for a new one";
 
-  async function handle(req: Request): Promise<Response> {
+  async function handle(req: Request, healthProbe: boolean): Promise<Response> {
     const url = new URL(req.url);
     // Host check before anything else: blocks DNS rebinding to this loopback port.
     if (!hosts.includes(req.headers.get("host") ?? "")) {
@@ -162,6 +162,8 @@ export function startHost(options: HostOptions): Host {
     if (site !== null && !["same-origin", "none"].includes(site)) {
       return refuse(req, 403, "cross-site request refused; open the vmem-ui page directly instead of from another site");
     }
+
+    if (healthProbe) return new Response(null, { status: 204, headers: BASE_HEADERS });
 
     if (req.method === "GET" && url.pathname === "/login") {
       prune(tickets);
@@ -213,10 +215,13 @@ export function startHost(options: HostOptions): Host {
     // as soon as it passes the limit, so at most maxBody bytes plus one chunk are ever held.
     maxRequestBodySize: Number.MAX_SAFE_INTEGER,
     async fetch(req) {
-      lastSeen = now();
-      armIdle();
+      const healthProbe = req.method === "GET" && new URL(req.url).pathname === "/healthz";
+      if (!healthProbe) {
+        lastSeen = now();
+        armIdle();
+      }
       try {
-        return await handle(req);
+        return await handle(req, healthProbe);
       } catch (err) {
         if (err instanceof Refusal) return refuse(req, err.status, err.message);
         const message = err instanceof Error ? err.message : String(err);

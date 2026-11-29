@@ -12,11 +12,12 @@ test("a tarball is refused by name for every entry it is missing", () => {
 });
 
 // The cases above are built from REQUIRED_ENTRIES, so deleting an entry would shrink them and still pass. The list is
-// pinned here instead: dropping one of these five files from it fails, and so does adding a sixth.
-test("the required entries are exactly these five files", () => {
+// pinned here instead: dropping one of these six files from it fails, and so does adding another.
+test("the required entries are exactly these six files", () => {
   expect(REQUIRED_ENTRIES).toEqual([
     "package/package.json",
     "package/src/plugin/index.ts",
+    "package/src/graph/client-entry.ts",
     "package/dist/panel.js",
     "package/dist/panel.css",
     "package/bin/vmem-ui.ts",

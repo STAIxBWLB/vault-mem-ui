@@ -1,6 +1,6 @@
 /**
  * Install the packed tarball into an empty consumer project and use it from outside this checkout: the packaged plugin
- * must import and declare panels, and the packaged `vmem-ui` must answer `--help`. `bun run check` proves the checkout
+ * must import and declare panels, the graph client must bundle for browsers, and the packaged command must start. `bun run check` proves the checkout
  * works, which is not the same thing: a value import from a devDependency typechecks, builds and ships, and only an
  * install of the published bytes shows it. The release workflow runs this on the staged tarball before anything is
  * published, and running it locally names the tarball the same way.
@@ -21,6 +21,7 @@ import { dirname, join, resolve } from "node:path";
 export const REQUIRED_ENTRIES = [
   "package/package.json",
   "package/src/plugin/index.ts",
+  "package/src/graph/client-entry.ts",
   "package/dist/panel.js",
   "package/dist/panel.css",
   "package/bin/vmem-ui.ts",
@@ -42,6 +43,45 @@ function command(argv: string[], cwd: string, env: NodeJS.ProcessEnv): string {
     throw new Error(`package smoke: \`${argv.slice(0, 3).join(" ")}\` exited ${result.exitCode}${detail ? `: ${detail}` : ""}`);
   }
   return stdout;
+}
+
+async function probeLauncher(bin: string, cwd: string, env: NodeJS.ProcessEnv): Promise<void> {
+  const child = Bun.spawn([bin, "--no-open", "--json"], { cwd, env, stdout: "pipe", stderr: "pipe" });
+  const reader = child.stdout.pipeThrough(new TextDecoderStream()).getReader();
+  const stderr = new Response(child.stderr).text();
+  const timeout = setTimeout(() => child.kill("SIGKILL"), 10_000);
+  let stdout = "";
+  try {
+    while (!stdout.includes("\n")) {
+      const chunk = await reader.read();
+      if (chunk.done) throw new Error(`package smoke: vmem-ui exited without a readiness line (exit ${await child.exited})`);
+      stdout += chunk.value;
+    }
+    const { url, origin, pid } = JSON.parse(stdout.slice(0, stdout.indexOf("\n"))) as { url: string; origin: string; pid: number };
+    const ticket = new URL(url);
+    if (ticket.origin !== origin || ticket.hostname !== "127.0.0.1" || ticket.pathname !== "/login" || pid !== child.pid) {
+      throw new Error("package smoke: the launcher reported invalid readiness");
+    }
+    const health = await fetch(new URL("/healthz", origin), { signal: AbortSignal.timeout(2_000) });
+    const login = await fetch(ticket, { redirect: "manual", signal: AbortSignal.timeout(2_000) });
+    if (health.status !== 204 || health.headers.has("set-cookie") || login.status !== 303) {
+      throw new Error("package smoke: the readiness probe or one-time sign-in failed");
+    }
+    child.kill("SIGTERM");
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      stdout += chunk.value;
+    }
+    if (stdout.split("\n").length !== 2 || await child.exited !== 0) {
+      throw new Error("package smoke: expected a clean shutdown and exactly one stdout line");
+    }
+  } finally {
+    child.kill("SIGTERM");
+    await child.exited;
+    clearTimeout(timeout);
+    await stderr;
+  }
 }
 
 export interface SmokeReport {
@@ -88,8 +128,22 @@ export async function packageSmoke(archive: string): Promise<SmokeReport> {
       ].join("\n"),
     );
     const panels = JSON.parse(command([process.execPath, "probe.ts"], consumer, env)) as string[];
-    const help = command([join(consumer, "node_modules", ".bin", "vmem-ui"), "--help"], consumer, env);
+    writeFileSync(join(consumer, "graph.tsx"), [
+      'import { VaultGraphSurface, type Host, type GraphSnapshotPage, type SemanticGraphPage } from "@staix/vault-mem-ui/graph-client";',
+      'import "@staix/vault-mem-ui/panel.css";',
+      'export const renderGraph = (host: Host) => <VaultGraphSurface host={host} />;',
+      'export type GraphPage = GraphSnapshotPage | SemanticGraphPage;',
+    ].join("\n"));
+    const build = await Bun.build({ entrypoints: [join(consumer, "graph.tsx")], target: "browser" });
+    if (!build.success || !build.outputs.some((output) => output.path.endsWith(".css"))) {
+      throw new Error("package smoke: browser graph bundle did not include the exported stylesheet");
+    }
+    const bin = join(consumer, "node_modules", ".bin", "vmem-ui");
+    const help = command([bin, "--help"], consumer, env);
     if (!help.includes("usage: vmem-ui")) throw new Error(`package smoke: the installed vmem-ui printed no usage: ${help.slice(0, 120)}`);
+    const home = join(work, "vmem-home");
+    mkdirSync(home);
+    await probeLauncher(bin, consumer, { ...env, HOME: work, AGENTHUB_HOME: work, VMEM_HOME: home });
     return { files: entries.length, panels };
   } finally {
     rmSync(work, { recursive: true, force: true });
@@ -102,5 +156,5 @@ if (import.meta.main) {
     throw new Error("Name the tarball to smoke, or set RELEASE_TARBALL: bun scripts/package-smoke.ts <package.tgz>");
   }
   const report = await packageSmoke(archive);
-  console.log(`package smoke: ok (${report.files} installed files, panels ${report.panels.join(", ")}, vmem-ui --help exited 0)`);
+  console.log(`package smoke: ok (${report.files} installed files, panels ${report.panels.join(", ")}, graph client and stylesheet bundled, launcher readiness passed)`);
 }

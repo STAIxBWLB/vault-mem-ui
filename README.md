@@ -45,6 +45,12 @@ The inspector links the selected note to a second one through the provider's two
 
 The graph view exports nodes and links selected by the current filters, search and view mode as one self-contained HTML file containing graph metadata and positions, without note bodies. Link counts in the file reflect that filtered view, and links temporarily hidden by level of detail are included. It works in both `acon` and the standalone host. While layout is running, export captures the canvas positions at the moment of the click; the button is unavailable until the canvas is ready or if the canvas fails.
 
+## Embed the graph
+
+Import `VaultGraphSurface` and the `Host` type from `@staix/vault-mem-ui/graph-client`, and import `@staix/vault-mem-ui/panel.css` in your browser app. Render `<VaultGraphSurface host={host} vault={vaultId} />` with a stable host adapter. The adapter supplies `snapshot`, `action`, `theme` and `mount`. The `vault` prop is optional and defaults to the provider's selection. The entry also exports the provider's `GraphSnapshotPage` and `SemanticGraphPage` types.
+
+Use `onOpenNote` to receive the selected note's vault, path and ID, or supply `host.navigate` to handle note navigation. Pass `initialLayout` to seed positions and pins and `onLayoutSave` to persist updated `{ positions, pinnedIds }` for that vault. Without those two props the graph uses its browser cache. For worker layout, pass `layoutWorkerUrl` with the same-origin URL where your app serves the package's built `dist/panel.js`. Without a worker, the graph shows cached or initial positions and runs no layout loop.
+
 ## Standalone host (vmem-ui)
 
 `bun run build`, then `bun bin/vmem-ui.ts` (installed as `vmem-ui`). It opens the vault-mem provider in process, listens on `127.0.0.1` only and prints a one-time sign-in link valid for 5 minutes.
@@ -53,6 +59,8 @@ The vault it serves is the one vmem resolves for this process, not `$AGENTHUB_HO
 
 - The link signs in once and sets an HttpOnly, SameSite=Strict session cookie; a reused or expired link is refused.
 - Every request is checked for Host (`127.0.0.1` or `localhost` on this port) and Origin; API calls need a same-origin Origin header. A default port is checked without it, so `--port 80` is reached as `127.0.0.1` rather than `127.0.0.1:80`. Pages carry a strict CSP: `default-src 'none'; script-src 'self'; style-src 'self'`, no inline code, no `blob:`.
+- Launchers can run `vmem-ui --no-open --json` to receive one stdout line with `{ url, origin, pid }`. `--no-open` accepts the explicit opt-out and matches the default behavior. In JSON mode, the idle shutdown message goes to stderr.
+- Poll `GET /healthz` on the reported loopback origin for a `204 No Content` response. This endpoint requires no cookie and leaves the sign-in ticket and idle deadline intact. Open the returned `url` once to sign in.
 - Request bodies must be `application/json` and are capped at 32 KiB. The server exits after 30 minutes without a request (`--idle-minutes <n>`). A visible page polls and counts as use; hidden or closed pages stop polling; `--port <n>` picks the port (default: a free one).
 - API: `POST /api/snapshot` and `POST /api/action` relay to the provider. A snapshot names one of the manifest's panels, plus `inbox` and `search` when the plugin advertises those capabilities; `after` is how many items the page already has, as a whole number 0 or more.
 - Confirmation in standalone mode belongs to the page: the server relays `confirmed` and `fingerprint` exactly as the page sent them, and never adds either. It cannot tell what the browser displayed, so a caller holding the session cookie can confirm without any preview having been rendered. What protects the write is vmem's own check: it recomputes the preview from the current vault and writes only when the fingerprint still matches, so a stale or invented fingerprint is answered with the fresh preview instead of a write. Reaching the API at all takes the one-time sign-in link's cookie, a same-origin `Origin` and the loopback Host, which bounds who can call but does not prove that a person looked. `acon` does this differently (its server mints a confirm token) because the console renders the preview itself.
@@ -65,7 +73,7 @@ A release is one tag on a green `main`: the tag runs the checks again, packs onc
 
 1. Release-prep PR: bump `version` in `package.json` and move the `## [Unreleased]` entries under `## [x.y.z] - YYYY-MM-DD`. Until that dated section exists the tag is refused, because `Unreleased` alone is not a release.
 2. Merge it, then on a clean, up-to-date `main`: `bun run release:tag --push`. Without `--push` the annotated tag stays local. The script refuses a tree that is not clean, a `main` behind `origin/main`, a tag that already exists, a version that does not increase over the existing release tags, and a missing dated section, and each refusal names the next step.
-3. `.github/workflows/release.yml` re-checks the tag against the package version and the changelog, requires the commit to be on `main` with a green `Check` run for it, runs `bun run check`, shows the `npm pack` file list, stages the tarball with a SHA-256 manifest, and installs that tarball in an empty consumer project (`bun scripts/package-smoke.ts`) so the packaged plugin imports and `vmem-ui --help` runs before anything is published.
+3. `.github/workflows/release.yml` re-checks the tag against the package version and the changelog, requires the commit to be on `main` with a green `Check` run for it, runs `bun run check`, shows the `npm pack` file list, stages the tarball with a SHA-256 manifest, and installs that tarball in an empty consumer project (`bun scripts/package-smoke.ts`) so the packaged plugin imports, the graph entry and stylesheet bundle for the browser, and the command passes the launcher readiness probe.
 
 ### The first publish
 

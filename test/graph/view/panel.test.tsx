@@ -10,6 +10,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { CanvasDeps, GraphLike, SigmaLike } from "../../../src/graph/view/canvas";
 import { GraphPanel, configureGraph } from "../../../src/graph/view/GraphView.tsx";
+import { VaultGraphSurface, type GraphClientLayout, type GraphNoteTarget } from "../../../src/graph/client-entry.ts";
 import type { ActionInput, SnapshotReply } from "../../../src/client/host.ts";
 import type { FromWorker, ToWorker } from "../../../src/graph/layout/protocol";
 
@@ -108,6 +109,43 @@ async function mount(reply: Record<string, unknown>, navigate: (p: string, q?: R
 }
 
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+
+test("the graph subpath loads the requested vault and delegates note opening and layout persistence", async () => {
+  const fake = fakeCanvas();
+  configureGraph({ moduleUrl: "x", canvasDeps: async () => fake.deps, createWorker: () => new FakeWorker() as unknown as Worker });
+  const opened: GraphNoteTarget[] = [];
+  const saved: GraphClientLayout[] = [];
+  const queries: Record<string, unknown>[] = [];
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root!.render(
+    <VaultGraphSurface
+      host={{
+        mount: container,
+        theme: () => ({ mode: "light" }),
+        async snapshot(input) { queries.push(input); return { graph, graphStats: { vault: "example" } }; },
+        async action() { return {}; },
+      }}
+      vault="example"
+      initialLayout={{ positions: { a: [12, 34] }, pinnedIds: ["a"] }}
+      onOpenNote={(target) => opened.push(target)}
+      onLayoutSave={(layout) => saved.push(layout)}
+    />,
+  ));
+  await flush();
+  expect(queries).toEqual([{ panel: "graph", vault: "example" }]);
+  expect(fake.attrs.get("a")).toMatchObject({ x: 12, y: 34 });
+  await act(async () => FakeWorker.last!.emit({ type: "ready" }));
+  await act(async () => fake.handlers.get("clickNode")!({ node: "a" }));
+  const canvas = container.querySelector(".vmem-graph-canvas")!;
+  await act(async () => canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  expect(opened).toEqual([{ vault: "example", path: "notes/a.md", id: "a" }]);
+  const unpin = [...container.querySelectorAll("button")].find((button) => button.textContent === "Pin")!;
+  expect(unpin.getAttribute("aria-pressed")).toBe("true");
+  await act(async () => unpin.click());
+  expect(saved).toEqual([{ positions: { a: [12, 34] }, pinnedIds: [] }]);
+});
 
 describe("GraphPanel", () => {
   test("enrichment is optional, and similar notes load only after selecting a note", async () => {

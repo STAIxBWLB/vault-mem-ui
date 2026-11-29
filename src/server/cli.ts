@@ -21,17 +21,21 @@ export interface RunOptions {
   open?: typeof plugin.open;
 }
 
-export const USAGE = `usage: vmem-ui [--port <n>] [--idle-minutes <n>]
+export const USAGE = `usage: vmem-ui [--port <n>] [--idle-minutes <n>] [--no-open] [--json]
 Serves the vault-mem console on 127.0.0.1 and prints a one-time sign-in link.
 The vault is the home vmem resolves: VMEM_HOME, else ~/.agenthub/vmem.
   --port <n>          loopback port (default: a free port)
-  --idle-minutes <n>  exit after this many minutes without a request (default: ${DEFAULT_IDLE_MS / 60_000})`;
+  --idle-minutes <n>  exit after this many minutes without a request (default: ${DEFAULT_IDLE_MS / 60_000})
+  --no-open           print the link without opening a browser (the default)
+  --json              print a single readiness line with url, origin and pid`;
 
-export function parseArgs(argv: string[]): { port: number; idleMs: number; help: boolean } | { error: string } {
-  let port = 0, idleMs = DEFAULT_IDLE_MS, help = false;
+export function parseArgs(argv: string[]): { port: number; idleMs: number; help: boolean; json: boolean } | { error: string } {
+  let port = 0, idleMs = DEFAULT_IDLE_MS, help = false, json = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === "-h" || a === "--help") { help = true; continue; }
+    if (a === "--no-open") continue;
+    if (a === "--json") { json = true; continue; }
     if (a === "--port" || a === "--idle-minutes") {
       const raw = argv[++i];
       // Decimal digits only: Number("") is 0, Number("0x10") is 16 and Number(" 80 ") is 80, and none of those is a port.
@@ -44,7 +48,7 @@ export function parseArgs(argv: string[]): { port: number; idleMs: number; help:
     }
     return { error: `unknown option ${a}; run vmem-ui --help for the options` };
   }
-  return { port, idleMs, help };
+  return { port, idleMs, help, json };
 }
 
 /** Returns the running host, or null after printing why it could not start. */
@@ -70,7 +74,8 @@ export async function run(options: RunOptions): Promise<Host | null> {
       provider: graphProvider(provider, manifest.capabilities?.actions ?? []), manifest, assets: options.assets, port: parsed.port, idleMs: parsed.idleMs,
       log: (line) => options.err(line),
       onIdle: () => {
-        options.out(`vmem-ui: no requests for ${parsed.idleMs / 60_000} minutes; stopped. Run vmem-ui again to reopen.`);
+        const reportIdle = parsed.json ? options.err : options.out;
+        reportIdle(`vmem-ui: no requests for ${parsed.idleMs / 60_000} minutes; stopped. Run vmem-ui again to reopen.`);
         options.exit(0);
       },
     });
@@ -80,7 +85,9 @@ export async function run(options: RunOptions): Promise<Host | null> {
     options.err(`vmem-ui: could not listen on 127.0.0.1:${parsed.port}: ${msg}; pick another --port or omit it for a free one`);
     return null;
   }
-  options.out(`vmem-ui: open this one-time link in your browser (valid 5 minutes):\n${host.issue()}`);
+  const url = host.issue();
+  options.out(parsed.json ? JSON.stringify({ url, origin: host.origin, pid: process.pid }) :
+    `vmem-ui: open this one-time link in your browser (valid 5 minutes):\n${url}`);
   return host;
 }
 
