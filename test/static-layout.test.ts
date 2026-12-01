@@ -1,0 +1,124 @@
+import { expect, test } from "bun:test";
+import { createAconHost } from "../src/client/acon";
+import { worker } from "../src/client/panel";
+import { BOUNDED_FRAME_MS, BOUNDED_NODE_LIMIT, startBoundedLayout } from "../src/graph/layout/bounded";
+import { startLayout } from "../src/graph/layout/client";
+import { createLayoutEngine } from "../src/graph/layout/engine";
+import { inferLayoutSettings, type FromWorker, type LayoutGraph, type ToWorker } from "../src/graph/layout/protocol";
+
+const small: LayoutGraph = {
+  nodeCount: 3,
+  positions: new Float32Array([1, 2, 3, 4, -4, 7]),
+  sources: new Uint32Array([0, 1]),
+  targets: new Uint32Array([1, 2]),
+  weights: new Float32Array([1, 0.8]),
+  fixed: new Uint8Array([1, 0, 0]),
+};
+
+test("the console shim uses the panel's named entry and receives weighted worker positions", async () => {
+  let receive!: (event: MessageEvent<ToWorker>) => void;
+  let deliver!: (event: MessageEvent<FromWorker>) => void;
+  let terminated = false;
+  const shim = {
+    addEventListener(type: string, listener: typeof deliver) { if (type === "message") deliver = listener; },
+    postMessage(data: ToWorker) { receive({ data } as MessageEvent<ToWorker>); },
+    terminate() { terminated = true; receive({ data: { type: "teardown" } } as MessageEvent<ToWorker>); },
+  };
+  const consoleHost = {
+    worker() {
+      expect(this).toBe(consoleHost);
+      worker({
+        addEventListener(_type, listener) { receive = listener; },
+        postMessage(data) { deliver({ data } as MessageEvent<FromWorker>); },
+        close() {},
+      });
+      return Promise.resolve(shim);
+    },
+  };
+  const host = createAconHost(consoleHost as unknown as Parameters<typeof createAconHost>[0]);
+  const { promise, resolve } = Promise.withResolvers<Float32Array>();
+  const layout = await startLayout({
+    hostWorker: host.worker,
+    workerAllowed: false,
+    moduleUrl: "https://node.example/p/vmem/panel.js",
+    graph: small,
+    maxIterations: 1,
+    onPositions: resolve,
+  });
+  expect(layout.state).toBe("running");
+  if (layout.state !== "running") return;
+  try {
+    const expected = createLayoutEngine(small, inferLayoutSettings(small.nodeCount));
+    expected.step();
+    expect(await promise).toEqual(expected.positions());
+  } finally {
+    layout.teardown();
+  }
+  expect(terminated).toBe(true);
+});
+
+test("a worker returned after the graph unmounts is terminated before initialization", async () => {
+  const controller = new AbortController();
+  const { promise, resolve } = Promise.withResolvers<Worker>();
+  const pending = startLayout({ hostWorker: () => promise, moduleUrl: "", graph: small, signal: controller.signal, onPositions() {} });
+  controller.abort();
+  let terminated = false;
+  resolve({ terminate() { terminated = true; } } as Worker);
+  expect((await pending).state).toBe("cached-only");
+  expect(terminated).toBe(true);
+});
+
+function fakeFrames() {
+  let scheduled: (() => void) | undefined;
+  let now = 0;
+  return {
+    request(callback: () => void) { scheduled = callback; return 1; },
+    cancel() { scheduled = undefined; },
+    now: () => now++,
+    step() {
+      const callback = scheduled;
+      scheduled = undefined;
+      now = 0;
+      callback?.();
+      return now;
+    },
+    get pending() { return Boolean(scheduled); },
+  };
+}
+
+test("bounded ForceAtlas2 matches the weighted layout, preserves pins, and cancels pending frames", () => {
+  const frames = fakeFrames();
+  const expected = createLayoutEngine(small, inferLayoutSettings(small.nodeCount));
+  let batches = 0;
+  const layout = startBoundedLayout(small, { onPositions(positions, iterations) {
+    batches++;
+    expected.step(iterations - expected.iterations);
+    expect([...positions.slice(0, 2)]).toEqual([1, 2]);
+    positions.forEach((value, index) => expect(value).toBeCloseTo(expected.positions()[index]!, 4));
+  } }, frames);
+  if (layout.state !== "running") throw new Error(layout.reason);
+  frames.step();
+  expect(batches).toBe(1);
+  layout.pause();
+  expect(frames.pending).toBe(false);
+  layout.resume();
+  expect(frames.pending).toBe(true);
+  layout.teardown();
+  expect(frames.pending).toBe(false);
+});
+
+test("bounded fallback yields before a full dense iteration and rejects more than 2,500 nodes", () => {
+  const frames = fakeFrames();
+  const count = BOUNDED_NODE_LIMIT;
+  const graph = { ...small, nodeCount: count, positions: new Float32Array(count * 2) };
+  let batches = 0;
+  const layout = startBoundedLayout(graph, { onPositions() { batches++; } }, frames);
+  if (layout.state !== "running") throw new Error(layout.reason);
+  expect(frames.step()).toBe(BOUNDED_FRAME_MS + 1);
+  expect(batches).toBe(0);
+  expect(frames.pending).toBe(true);
+  layout.teardown();
+  const tooLarge = startBoundedLayout({ ...graph, nodeCount: count + 1 }, { onPositions() {} }, frames);
+  expect(tooLarge).toEqual({ state: "cached-only", reason: "Filter the graph to 2,500 visible notes or fewer to enable live layout." });
+  expect(frames.pending).toBe(false);
+});

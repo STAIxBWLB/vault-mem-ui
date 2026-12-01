@@ -55,6 +55,8 @@ export interface PanelViewProps {
   state: ClientState;
   onNavigate: Navigate;
   onWrite(input: ActionInput): void;
+  hostWorker?: () => Promise<Worker>;
+  allowBoundedLayout?: boolean;
   graphSnapshot?(params: Record<string, unknown>): Promise<SnapshotReply>;
   onTheme(theme: ThemePref): void;
   onConfirm(): void;
@@ -109,7 +111,7 @@ export function PanelView(props: PanelViewProps) {
         {state.phase === "error" && state.error ? <Notice tone="err">{state.error}</Notice> : null}
         {state.phase === "loading" && !state.reply ? <p className="vmem-sub">Loading {TITLES[state.panel] ?? state.panel}…</p> : null}
         {state.reply ? (
-          <View reply={state.reply} params={state.params} navigate={props.onNavigate} beginWrite={props.onWrite} graphSnapshot={props.graphSnapshot} theme={state.theme} />
+          <View reply={state.reply} params={state.params} navigate={props.onNavigate} beginWrite={props.onWrite} graphSnapshot={props.graphSnapshot} hostWorker={props.hostWorker} allowBoundedLayout={props.allowBoundedLayout} theme={state.theme} />
         ) : null}
       </main>
       <WriteDialog state={state.write} onConfirm={props.onConfirm} onCancel={props.onCancel} />
@@ -117,7 +119,7 @@ export function PanelView(props: PanelViewProps) {
   );
 }
 
-export function App({ store }: { store: ClientStore }) {
+export function App({ store, hostWorker, allowBoundedLayout }: { store: ClientStore } & Pick<PanelViewProps, "hostWorker" | "allowBoundedLayout">) {
   const state = useSyncExternalStore(
     (listener) => store.subscribe(listener),
     () => store.getState(),
@@ -154,6 +156,8 @@ export function App({ store }: { store: ClientStore }) {
         onNavigate={(panel, params) => store.navigate(panel, params)}
         onWrite={(input) => void store.beginWrite(input)}
         graphSnapshot={store.graphSnapshot}
+        hostWorker={hostWorker}
+        allowBoundedLayout={allowBoundedLayout}
         onTheme={(theme) => store.setTheme(theme)}
         onConfirm={() => void store.confirmWriteNow()}
         onCancel={() => store.setWrite({ phase: "idle" })}

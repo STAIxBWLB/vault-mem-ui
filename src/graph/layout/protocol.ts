@@ -1,6 +1,5 @@
 // Layout worker protocol and tuning constants (issue #1, "Layout"; evidence docs/spikes/02-layout-worker.md).
-// The worker is the panel's own module started as a module worker; it never uses a blob: URL and the layout never
-// runs on the main thread.
+// The worker uses the panel module, directly or through the console shim.
 
 import type { ForceAtlas2Settings } from "graphology-layout-forceatlas2";
 

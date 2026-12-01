@@ -76,7 +76,7 @@ export interface GraphViewStore {
   /** Moves the selection to the next/previous visible neighbour (keyboard). */
   step(direction: 1 | -1): void;
   /** Layout input in model node order, seeded from the cache, with pins fixed. */
-  layoutGraph(fallback: (id: string, index: number) => [number, number]): LayoutGraph;
+  layoutGraph(fallback: (id: string, index: number) => [number, number], graph?: GraphModel): LayoutGraph;
   /** Stores the layout's latest positions (model order) and pins. */
   savePositions(positions: ArrayLike<number>): boolean;
   cachedPositions(): Record<string, [number, number]>;
@@ -214,20 +214,20 @@ export function createGraphViewStore(model: GraphModel, options: { storage?: Cac
       const next = at < 0 && direction < 0 ? pool[pool.length - 1]! : pool[(at + direction + pool.length) % pool.length]!;
       set({ selectedId: next });
     },
-    layoutGraph(fallback) {
-      const n = model.nodes.length;
-      const index = new Map(model.nodes.map((node, i) => [node.id, i]));
+    layoutGraph(fallback, graph = model) {
+      const n = graph.nodes.length;
+      const index = new Map(graph.nodes.map((node, i) => [node.id, i]));
       const pos = new Float32Array(n * 2);
       const fixed = new Uint8Array(n);
-      model.nodes.forEach((node, i) => {
+      graph.nodes.forEach((node, i) => {
         const p = positions[node.id] ?? fallback(node.id, i);
         pos[i * 2] = p[0];
         pos[i * 2 + 1] = p[1];
         fixed[i] = state.pinned.has(node.id) ? 1 : 0;
       });
-      const sources = new Uint32Array(model.edges.length);
-      const targets = new Uint32Array(model.edges.length);
-      model.edges.forEach((e, i) => { sources[i] = index.get(e.source)!; targets[i] = index.get(e.target)!; });
+      const sources = new Uint32Array(graph.edges.length);
+      const targets = new Uint32Array(graph.edges.length);
+      graph.edges.forEach((e, i) => { sources[i] = index.get(e.source)!; targets[i] = index.get(e.target)!; });
       return { nodeCount: n, positions: pos, sources, targets, fixed };
     },
     savePositions(flat) {

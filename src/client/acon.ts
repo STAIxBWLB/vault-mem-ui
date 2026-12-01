@@ -16,7 +16,9 @@ const RESERVED = new Set(["confirmed", "fingerprint"]);
  * through: the console refuses those from a page.
  */
 export function createAconHost(panel: ConsoleHost): Host {
+  const worker = (panel as ConsoleHost & Pick<Host, "worker">).worker;
   return {
+    ...(typeof worker === "function" ? { worker: () => worker.call(panel) } : {}),
     mount: panel.mount as unknown as HTMLElement,
     confirm: "host",
     async snapshot(input) {

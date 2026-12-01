@@ -1,8 +1,3 @@
-// Main-thread side of the layout protocol. Starts the panel's own module as a module worker and, when that is not
-// possible (no Worker, a CSP SecurityError, a script load refused by a static multi-node host), reports a
-// "cached-only" state instead: the view then shows cached positions and runs no layout loop. It never falls back to a
-// blob: worker or to layout on the main thread.
-
 import {
   LAYOUT_WORKER_NAME,
   batchIntervalMs,
@@ -50,10 +45,13 @@ export interface StartLayoutOptions extends LayoutCallbacks {
   /** Override CONVERGED_MOVEMENT / CONVERGED_STREAK (the default end condition). */
   convergedMovement?: number;
   convergedStreak?: number;
-  /** False on hosts that cannot start a worker (the static multi-node host). */
+  /** False to disable direct worker construction when no host worker factory is supplied. */
   workerAllowed?: boolean;
   /** Worker constructor; defaults to the global Worker. */
   createWorker?: (url: URL | string, options: WorkerOptions) => Worker;
+  /** Starts the same panel module through a host-provided worker shim. */
+  hostWorker?: () => Promise<Worker>;
+  signal?: AbortSignal;
   startTimeoutMs?: number;
 }
 
@@ -62,29 +60,46 @@ const cachedOnly = (cause: string): CachedOnly => ({
   reason: `live layout is unavailable: ${cause}; showing cached positions only. Open the graph from the standalone vmem-ui or a single acon host to lay it out.`,
 });
 
-export function startLayout(options: StartLayoutOptions): Promise<LayoutHandle | CachedOnly> {
-  if (options.workerAllowed === false) return Promise.resolve(cachedOnly("this host does not allow layout workers"));
+export async function startLayout(options: StartLayoutOptions): Promise<LayoutHandle | CachedOnly> {
+  if (!options.hostWorker && options.workerAllowed === false) return Promise.resolve(cachedOnly("this host does not allow layout workers"));
   const create = options.createWorker ?? (typeof Worker === "undefined" ? undefined : (url: URL | string, o: WorkerOptions) => new Worker(url, o));
-  if (!create) return Promise.resolve(cachedOnly("this browser has no Worker support"));
+  if (!options.hostWorker && !create) return Promise.resolve(cachedOnly("this browser has no Worker support"));
 
   let worker: Worker;
   try {
-    worker = create(options.moduleUrl, { type: "module", name: LAYOUT_WORKER_NAME });
+    worker = options.hostWorker ? await options.hostWorker() : create!(options.moduleUrl, { type: "module", name: LAYOUT_WORKER_NAME });
   } catch (error) {
     const name = error instanceof Error ? error.name : "";
     return Promise.resolve(cachedOnly(name === "SecurityError" ? "the page's security policy refused the layout worker" : `the layout worker could not start (${error instanceof Error ? error.message : String(error)})`));
+  }
+
+  if (options.signal?.aborted) {
+    worker.terminate();
+    return cachedOnly("the graph changed");
   }
 
   return new Promise((resolve) => {
     let ready = false;
     let ended = false;
     const send = (message: ToWorker, transfer: Transferable[] = []) => { if (!ended) worker.postMessage(message, transfer); };
-    const end = () => { if (ended) return; ended = true; worker.terminate(); };
+    const end = () => {
+      if (ended) return;
+      ended = true;
+      clearTimeout(timer);
+      options.signal?.removeEventListener("abort", abort);
+      worker.terminate();
+    };
+    const abort = () => {
+      end();
+      resolve(cachedOnly("the graph changed"));
+    };
     const timer = setTimeout(() => {
       if (ready) return;
       end();
       resolve(cachedOnly(`the layout worker did not start within ${(options.startTimeoutMs ?? WORKER_START_TIMEOUT_MS) / 1000} s`));
     }, options.startTimeoutMs ?? WORKER_START_TIMEOUT_MS);
+
+    options.signal?.addEventListener("abort", abort, { once: true });
 
     const handle: LayoutHandle = {
       state: "running",
@@ -92,10 +107,11 @@ export function startLayout(options: StartLayoutOptions): Promise<LayoutHandle |
       resume: () => send({ type: "resume" }),
       fix: (nodes) => send({ type: "fix", nodes }),
       stop: () => send({ type: "stop" }),
-      teardown: () => { if (ended) return; send({ type: "teardown" }); end(); },
+      teardown: end,
     };
 
     worker.addEventListener("message", (event: MessageEvent<FromWorker>) => {
+      if (ended) return;
       const message = event.data;
       switch (message.type) {
         case "ready":
@@ -134,6 +150,11 @@ export function startLayout(options: StartLayoutOptions): Promise<LayoutHandle |
       ...(options.convergedStreak !== undefined ? { convergedStreak: options.convergedStreak } : {}),
     };
     // Copy, not transfer: the caller keeps its arrays (they may be the cached layout on screen).
-    send(init);
+    try {
+      send(init);
+    } catch {
+      end();
+      resolve(cachedOnly("the layout worker refused its graph"));
+    }
   });
 }
