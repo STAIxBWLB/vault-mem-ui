@@ -6,6 +6,16 @@ section. `## [Unreleased]` holds the work that no release has shipped yet.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-02
+
+Requires `@staix/vault-mem` 0.14.0.
+
+### Added
+
+- `vmem-ui --no-open --json` prints one readiness line with `url`, `origin` and `pid`; in JSON mode the idle shutdown notice goes to stderr.
+- `GET /healthz` on the standalone host answers `204` without a session, leaving the sign-in ticket and idle deadline intact.
+- The `@staix/vault-mem-ui/graph-client` export (`VaultGraphSurface` with `onOpenNote`, `initialLayout`, `onLayoutSave` and `layoutWorkerUrl`) and the `@staix/vault-mem-ui/panel.css` stylesheet export.
+
 ## [0.2.0] - 2026-11-23
 
 Requires `@staix/vault-mem` 0.14.0.
