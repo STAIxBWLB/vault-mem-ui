@@ -16,6 +16,8 @@
   "exports": {
     ".": "./src/plugin/index.ts",
     "./ui-plugin": "./src/plugin/index.ts",
+    "./graph-client": "./src/graph/client-entry.ts",
+    "./panel.css": "./dist/panel.css",
     "./package.json": "./package.json"
   },
   "files": [

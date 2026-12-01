@@ -2,6 +2,8 @@
 // Rewritten for this package; behaviour follows STAIxBWLB/maru@b33341df src/components/graph/GraphView.tsx (mode,
 // focus, selection, hover, path, pins and layout status), without app state, i18n or export.
 
+import type { GraphClientLayout } from "../client-types.ts";
+import { sanitizePositions } from "../positions.ts";
 import { applyGraphSearch, deriveGraphView, type DerivedGraph } from "../derive";
 import { shortestPath } from "../insights";
 import { buildAdjacency, graphEdgeVisibilityKey, withGraphDegrees, type GraphModel } from "../model";
@@ -80,10 +82,12 @@ export interface GraphViewStore {
   cachedPositions(): Record<string, [number, number]>;
 }
 
-export function createGraphViewStore(model: GraphModel, options: { storage?: CacheStorage } = {}): GraphViewStore {
+export function createGraphViewStore(model: GraphModel, options: { storage?: CacheStorage; initialLayout?: GraphClientLayout; onLayoutSave?: (layout: GraphClientLayout) => void } = {}): GraphViewStore {
   const listeners = new Set<() => void>();
   const cacheKey = graphTopologySignature(model.nodes, model.edges);
-  const cached = readLayoutCache(options.storage, cacheKey);
+  const cached = options.initialLayout
+    ? { positions: sanitizePositions(options.initialLayout.positions), pinned: options.initialLayout.pinnedIds }
+    : readLayoutCache(options.storage, cacheKey);
   const ids = new Set(model.nodes.map((n) => n.id));
   const derive = (mode: ViewMode, focusId: string | null, depth: 1 | 2 | 3, profile: GraphFilterProfile): DerivedGraph => {
     const base = deriveGraphView({ model, profile, generatedPatterns: [], mode: mode === "chains" ? "global" : mode, focusNodeId: focusId,
@@ -108,6 +112,17 @@ export function createGraphViewStore(model: GraphModel, options: { storage?: Cac
     lod: lodFor(model.edges.length, { ratio: 1, layoutRunning: false }),
   };
   let positions = cached.positions;
+  const saveLayout = (pinned: Set<string>) => {
+    if (options.onLayoutSave) {
+      try {
+        options.onLayoutSave({ positions: sanitizePositions(positions), pinnedIds: [...pinned] });
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    return writeLayoutCache(options.storage, cacheKey, { positions, pinned: [...pinned] });
+  };
 
   const set = (patch: Partial<GraphViewState>) => {
     const next = { ...state, ...patch };
@@ -175,7 +190,7 @@ export function createGraphViewStore(model: GraphModel, options: { storage?: Cac
       const pinned = new Set(state.pinned);
       if (pinned.has(id)) pinned.delete(id); else pinned.add(id);
       set({ pinned });
-      writeLayoutCache(options.storage, cacheKey, { positions, pinned: [...pinned] });
+      saveLayout(pinned);
     },
     setColorByCommunity(on) { set({ colorByCommunity: on && model.enriched }); },
     setProfile(profile) {
@@ -220,7 +235,7 @@ export function createGraphViewStore(model: GraphModel, options: { storage?: Cac
       const next: Record<string, [number, number]> = {};
       model.nodes.forEach((node, i) => { next[node.id] = [flat[i * 2]!, flat[i * 2 + 1]!]; });
       positions = next;
-      return writeLayoutCache(options.storage, cacheKey, { positions, pinned: [...state.pinned] });
+      return saveLayout(state.pinned);
     },
     cachedPositions: () => positions,
   };

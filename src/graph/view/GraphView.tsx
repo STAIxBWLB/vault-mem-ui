@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Empty, Notice } from "../../client/components.tsx";
 import { GraphExportButton } from "../../client/graph-export.tsx";
+import type { GraphClientCallbacks } from "../client-types.ts";
 import type { GraphPositions } from "../export.ts";
 import type { SnapshotReply } from "../../client/host.ts";
 import { vaultParam, type ViewProps } from "../../client/views/common.ts";
@@ -82,7 +83,12 @@ export function declaredActions(reply: SnapshotReply): string[] {
   return Array.isArray(actions) ? actions.filter((action): action is string => typeof action === "string") : [];
 }
 
-export function GraphPanel({ reply, params, navigate, theme, beginWrite, graphSnapshot }: ViewProps) {
+interface GraphIntegration {
+  callbacks?: GraphClientCallbacks;
+  layoutWorkerUrl?: string | URL;
+}
+
+export function GraphPanel({ reply, params, navigate, theme, beginWrite, graphSnapshot, callbacks, layoutWorkerUrl }: ViewProps & GraphIntegration) {
   // Every poll or push hands over a new reply object; only a changed graph may rebuild the view (and its worker).
   // Content is compared exactly (no hash, so no collisions); the generation counter is the React key.
   const parsed = useMemo(() => readGraphInput(reply.graph), [reply.graph]);
@@ -100,11 +106,18 @@ export function GraphPanel({ reply, params, navigate, theme, beginWrite, graphSn
   }
   if (model.nodes.length === 0) return <Empty title="No notes to graph" hint="Add notes or links to the vault, then reload this panel." />;
   const stats = reply.graphStats as { revision?: string; vault?: string; placeholdersOmitted?: number } | undefined;
-  return <>{Number(stats?.placeholdersOmitted) > 0 && <Notice tone="warn">Some unresolved links were omitted by the provider because the graph reached its size limit.</Notice>}<GraphCanvasView key={generation} model={model} params={params} navigate={navigate} beginWrite={beginWrite} graphSnapshot={graphSnapshot} enrichment={reply.enrichment !== undefined} vault={stats?.vault} revision={stats?.revision} canLink={declaredActions(reply).includes("link")} themeKey={theme ? theme.mode + JSON.stringify(theme.tokens ?? {}) : ""} /></>;
+  return <>{Number(stats?.placeholdersOmitted) > 0 && <Notice tone="warn">Some unresolved links were omitted by the provider because the graph reached its size limit.</Notice>}<GraphCanvasView key={generation} callbacks={callbacks} layoutWorkerUrl={layoutWorkerUrl} model={model} params={params} navigate={navigate} beginWrite={beginWrite} graphSnapshot={graphSnapshot} enrichment={reply.enrichment !== undefined} vault={stats?.vault} revision={stats?.revision} canLink={declaredActions(reply).includes("link")} themeKey={theme ? theme.mode + JSON.stringify(theme.tokens ?? {}) : ""} /></>;
 }
 
-function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, enrichment, vault, revision, canLink, themeKey }: { model: GraphModel; params: Record<string, string>; navigate: ViewProps["navigate"]; beginWrite: ViewProps["beginWrite"]; graphSnapshot: ViewProps["graphSnapshot"]; enrichment: boolean; vault?: string; revision?: string; canLink: boolean; themeKey: string }) {
-  const store = useMemo<GraphViewStore>(() => createGraphViewStore(model, { storage: env.storage ?? browserStorage() }), [model]);
+function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, enrichment, vault, revision, canLink, themeKey, callbacks, layoutWorkerUrl }: GraphIntegration & { model: GraphModel; params: Record<string, string>; navigate: ViewProps["navigate"]; beginWrite: ViewProps["beginWrite"]; graphSnapshot: ViewProps["graphSnapshot"]; enrichment: boolean; vault?: string; revision?: string; canLink: boolean; themeKey: string }) {
+  const layoutSave = useRef(callbacks?.onLayoutSave);
+  useEffect(() => { layoutSave.current = callbacks?.onLayoutSave; }, [callbacks?.onLayoutSave]);
+  const hostLayout = callbacks?.initialLayout !== undefined || callbacks?.onLayoutSave !== undefined;
+  const store = useMemo<GraphViewStore>(() => createGraphViewStore(model, hostLayout ? {
+    initialLayout: callbacks?.initialLayout,
+    onLayoutSave: (layout) => layoutSave.current?.(layout),
+  } : { storage: env.storage ?? browserStorage() }), [model, hostLayout]);
+  const moduleUrl = layoutWorkerUrl ?? env.moduleUrl;
   const hasSupersedes = useMemo(() => model.edges.some((edge) => edge.relation === "supersedes" || edge.relation === "superseded_by"), [model]);
   const subscribe = useCallback((listener: () => void) => store.subscribe(listener), [store]);
   const state = useSyncExternalStore(subscribe, store.getState, store.getState);
@@ -191,8 +204,8 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
     });
     const initialFixed = initial.fixed ?? new Uint8Array(model.nodes.length);
     void startLayout({
-      moduleUrl: env.moduleUrl ?? "",
-      workerAllowed: env.moduleUrl ? env.workerAllowed : false,
+      moduleUrl: moduleUrl ?? "",
+      workerAllowed: moduleUrl ? env.workerAllowed : false,
       createWorker: env.createWorker,
       graph: initial,
       onPositions(positions, iterations) {
@@ -232,7 +245,7 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
       store.setLayout({ kind: "error", message: `the graph layout could not start (${detail}); the canvas keeps the cached positions. Reload the panel to try again.` });
     });
     return () => { cancelled = true; save(); layoutRef.current?.teardown(); layoutRef.current = null; };
-  }, [model, store, canvasReady, semanticEdges]);
+  }, [model, store, canvasReady, semanticEdges, moduleUrl]);
 
   useEffect(() => { canvasRef.current?.update(state); }, [state]);
   // The theme reaches the canvas through the container's computed tokens; re-read them after React applied the
@@ -278,8 +291,10 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
   };
   const openNote = useCallback((id: string) => {
     const node = model.nodes.find((n) => n.id === id);
-    if (node?.relPath) navigate("note", { path: node.relPath, ...vaultParam(params) });
-  }, [model, navigate, params]);
+    if (!node?.relPath) return;
+    if (callbacks?.onOpenNote) callbacks.onOpenNote({ vault: vault ?? params.vault, path: node.relPath, id });
+    else navigate("note", { path: node.relPath, ...vaultParam(params) });
+  }, [model, navigate, params, vault, callbacks?.onOpenNote]);
   const focusChain = useCallback((ids: string[]) => { store.focusChain(ids); canvasRef.current?.focusNodes(ids); }, [store]);
   const similarNode = (path: string) => model.nodes.find((item) => item.relPath === (path.startsWith("notes/") ? path : `notes/${path}`));
   const similarNotes: SimilarNotes | undefined = enrichment && selected?.relPath ? { ...(similar.path === selected.relPath ? similar : { loading: true, hits: [] }), select: (path) => {
