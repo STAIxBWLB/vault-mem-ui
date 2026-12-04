@@ -1,7 +1,18 @@
 /* The panel's one stylesheet. Colour comes from acon's tokens when the console supplies them and from the
    fallbacks below in the standalone host; the person's own light/dark choice overrides both. */
 
-.vmem-root {
+/* Standalone host only (acon mounts elsewhere): the page is the viewport, so panels fill it and scroll inside. */
+body:has(> #vmem-ui-root) {
+  margin: 0;
+}
+
+#vmem-ui-root {
+  height: 100dvh;
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+.vmem-root,
+.vmem-app {
   height: 100%;
 }
 
@@ -90,6 +101,7 @@
 }
 
 .vmem-main {
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   gap: var(--vmem-space-3);
@@ -618,12 +630,15 @@
   }
 }
 
-/* Graph panel (M2). The canvas takes the remaining height; Sigma sizes its own canvases inside it. */
+/* Graph panel. The canvas takes the remaining height and width; the details column sits beside it and scrolls on
+   its own, and both stack once the panel is narrower than a canvas plus that column. Sigma sizes its own canvases. */
 .vmem-graph {
+  container-type: inline-size;
+  flex: 1 0 auto;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  min-height: 420px;
+  min-height: 480px;
 }
 .vmem-graph-bar {
   display: flex;
@@ -631,10 +646,22 @@
   align-items: center;
   gap: 6px;
 }
+.vmem-graph-body {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(17rem, 24cqi, 22rem);
+  gap: var(--vmem-space-3);
+  min-height: 420px;
+}
+/* acon mounts the panel (.vmem-root) in an auto-height page, where flex growth has nothing to fill, so the canvas
+   takes a viewport floor; 16rem covers the header, toolbar and status lines. The standalone mount (#vmem-ui-root)
+   has the viewport height and an embedded VaultGraphSurface renders no .vmem-root, so both size to their container. */
+:not(#vmem-ui-root) > .vmem-root .vmem-graph-body {
+  min-height: max(420px, calc(100dvh - 16rem));
+}
 .vmem-graph-canvas {
   position: relative;
-  flex: 1 1 auto;
-  min-height: 360px;
+  min-height: 0;
   border: 1px solid var(--vmem-line);
   border-radius: var(--vmem-radius);
   background: var(--vmem-surface);
@@ -654,13 +681,42 @@
   --graph-accent: var(--vmem-accent);
 }
 
-.vmem-graph-sidebar { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--vmem-space-4); margin-block: var(--vmem-space-4); }
-.vmem-graph-panel { min-width: 0; color: var(--vmem-text); }
+/* contain: size keeps the column's content from setting the row height, so the canvas decides it and the column
+   scrolls. */
+.vmem-graph-sidebar {
+  contain: size;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  display: flex;
+  flex-direction: column;
+  gap: var(--vmem-space-3);
+  padding-right: 2px;
+}
+.vmem-graph-panel { flex: none; min-width: 0; color: var(--vmem-text); font-size: 13px; }
 
-.vmem-graph-panel h3 { font-size: 1rem; margin-block: var(--vmem-space-4) var(--vmem-space-2); }
+.vmem-graph-panel h3 { font-size: 13px; margin-block: var(--vmem-space-3) var(--vmem-space-2); }
+.vmem-graph-panel p { margin-block: var(--vmem-space-2); }
+.vmem-graph-panel ul, .vmem-graph-panel ol { padding-inline-start: 18px; margin-block: var(--vmem-space-2); }
 .vmem-graph-panel label { display: block; }
 .vmem-graph-facet { border: 0; padding: 0; margin-block: var(--vmem-space-3); }
-.vmem-graph-option { margin-block: var(--vmem-space-2); }
+.vmem-graph-option { margin-block: 4px; }
+.vmem-graph-panel dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px var(--vmem-space-3); margin: 0; }
+.vmem-graph-panel dt { color: var(--vmem-text-2); }
 .vmem-graph-panel dd { margin-inline-start: 0; overflow-wrap: anywhere; }
 
 .vmem-community-swatch { display: inline-block; width: 1em; height: 1em; border: 1px solid var(--vmem-line); border-radius: 50%; margin-inline-end: var(--vmem-space-2); }
+
+@container (max-width: 760px) {
+  .vmem-graph-body,
+  :not(#vmem-ui-root) > .vmem-root .vmem-graph-body {
+    min-height: 0;
+    flex: none;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(360px, 60dvh) auto;
+  }
+  .vmem-graph-sidebar {
+    contain: none;
+    overflow: visible;
+    overscroll-behavior-y: auto;
+  }
+}

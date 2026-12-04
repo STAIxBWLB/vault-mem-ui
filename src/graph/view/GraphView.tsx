@@ -58,6 +58,16 @@ function browserStorage(): CacheStorage | undefined {
   }
 }
 
+function columnScrolls(column: HTMLElement): boolean {
+  return getComputedStyle(column).overflowY === "auto";
+}
+
+/** A selection made on the canvas (click, also of the note already selected, or arrow key) scrolls the side-by-side
+ *  details column back to the inspector at its top. The host page never scrolls. */
+function revealInspector(column: HTMLElement | null): void {
+  if (column && column.scrollTop !== 0 && columnScrolls(column)) column.scrollTop = 0;
+}
+
 export function layoutLabel(status: LayoutStatus): string {
   switch (status.kind) {
     case "idle": return "Layout not started";
@@ -123,6 +133,7 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
   const state = useSyncExternalStore(subscribe, store.getState, store.getState);
   const selectedTextId = useId();
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const sidebarRef = useRef<HTMLElement | null>(null);
   const canvasRef = useRef<GraphCanvasHandle | null>(null);
   const layoutRef = useRef<LayoutHandle | null>(null);
   const [canvasError, setCanvasError] = useState<string | null>(null);
@@ -177,7 +188,7 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
       if (cancelled) return;
       canvasRef.current = mountGraphCanvas(host, model, store.getState(), store.cachedPositions(), {
         onHover: (id) => store.hover(id),
-        onClick: (id) => store.select(id),
+        onClick: (id) => { store.select(id); if (id) revealInspector(sidebarRef.current); },
         onCamera: (ratio) => store.setCamera(ratio),
       }, deps);
       setCanvasReady(true);
@@ -248,6 +259,17 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
   }, [model, store, canvasReady, semanticEdges, moduleUrl]);
 
   useEffect(() => { canvasRef.current?.update(state); }, [state]);
+  // A selection made from inside the details column (search results, insights) keeps the focused control in view as
+  // the inspector above it grows. Only the column's own scroll moves, never the host page; stacked below the canvas
+  // the column does not scroll and nothing moves.
+  useEffect(() => {
+    const column = sidebarRef.current;
+    const focused = document.activeElement;
+    if (!state.selectedId || !column || !(focused instanceof HTMLElement) || !column.contains(focused) || !columnScrolls(column)) return;
+    const box = column.getBoundingClientRect(), item = focused.getBoundingClientRect();
+    if (item.bottom > box.bottom) column.scrollTop += item.bottom - box.bottom;
+    else if (item.top < box.top) column.scrollTop -= box.top - item.top;
+  }, [state.selectedId]);
   // The theme reaches the canvas through the container's computed tokens; re-read them after React applied the
   // new data-theme (this effect runs after commit).
   useEffect(() => { canvasRef.current?.refreshTheme(); }, [themeKey]);
@@ -287,7 +309,7 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
     else return;
     event.preventDefault();
     const id = store.getState().selectedId;
-    if (id && key.startsWith("Arrow")) canvasRef.current?.focusNode(id);
+    if (id && key.startsWith("Arrow")) { canvasRef.current?.focusNode(id); revealInspector(sidebarRef.current); }
   };
   const openNote = useCallback((id: string) => {
     const node = model.nodes.find((n) => n.id === id);
@@ -302,6 +324,12 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
     if (!node) return;
     if (!store.getState().derived.visibleNodeIds.has(node.id)) { store.setMode("global"); store.setProfile({ ...OPEN_PROFILE }); store.setSearch(""); }
     store.select(node.id); canvasRef.current?.focusNode(node.id);
+    // The new selection replaces the similar list and the button that had focus, so focus moves to the inspector's
+    // title (kept across the re-render). Side by side, only the column scrolls; stacked, the browser brings it into view.
+    const column = sidebarRef.current;
+    const title = column?.querySelector<HTMLElement>(".vmem-graph-inspector-title");
+    if (column && title && columnScrolls(column)) { title.focus({ preventScroll: true }); revealInspector(column); }
+    else title?.focus();
   }, contains: (path) => Boolean(similarNode(path)) } : undefined;
   let exportDisabledReason: string | undefined;
   if (canvasError) exportDisabledReason = "Export unavailable: the graph canvas could not start.";
@@ -334,6 +362,7 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
       {semanticError && <Notice tone="err">{semanticError}</Notice>}
       {state.derived.focusMissing ? <Notice tone="warn">The focused note is not in this graph. Choose Global view.</Notice> : null}
       {state.pathMissing ? <Notice tone="warn">No path connects these notes. Pick another endpoint.</Notice> : null}
+      <div className="vmem-graph-body">
       <div
         ref={hostRef}
         className="vmem-graph-canvas"
@@ -343,13 +372,15 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
         aria-describedby={selectedTextId}
         onKeyDown={onKey}
       />
-      <aside className="vmem-graph-sidebar" aria-label="Graph details">
+      {/* The inspector comes first, so a clicked note is described without scrolling past the chains or filters. */}
+      <aside ref={sidebarRef} className="vmem-graph-sidebar" aria-label="Graph details">
+        <GraphInspector node={state.derived.visibleModel.nodes.find((node) => node.id === state.selectedId) ?? null} model={state.derived.visibleModel} open={openNote} link={link} similar={similarNotes} />
         {state.mode === "chains" && <GraphChainsPanel model={model} visibleIds={state.derived.visibleNodeIds} chainFocusIds={state.chainFocusIds} hasSupersedes={hasSupersedes} search={state.search} focus={focusChain} open={openNote} />}
         <GraphFilterPanel state={state} store={store} />
-        <GraphLegend state={state} themeKey={themeKey} />
-        <GraphInspector node={state.derived.visibleModel.nodes.find((node) => node.id === state.selectedId) ?? null} model={state.derived.visibleModel} open={openNote} link={link} similar={similarNotes} />
         <GraphInsightsPanel model={state.derived.analysisModel} visibleIds={state.derived.visibleNodeIds} select={(id) => store.select(id)} />
+        <GraphLegend state={state} themeKey={themeKey} />
       </aside>
+      </div>
       <p id={selectedTextId} className="vmem-sub" aria-live="polite">
         {selected ? `${selected.label}${selected.relPath ? "" : " (unresolved link)"} · ${selected.degree} links${state.path ? ` · path of ${state.path.length - 1} steps` : ""}` : "No note selected"}
       </p>

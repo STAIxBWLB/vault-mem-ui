@@ -165,8 +165,12 @@ describe("GraphPanel", () => {
     await act(async () => fake.handlers.get("clickNode")!({ node: "a" })); await flush();
     expect(calls).toEqual([{ vault: "work", similar: "notes/a.md", limit: 10 }]);
     const hit = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Beta (0.91)"))!;
+    hit.focus();
     await act(async () => hit.click()); await flush();
     expect(container.querySelector('[aria-label="Graph inspector"]')?.textContent).toContain("Beta");
+    // The hit that had focus is replaced by the new note's list, so focus moves to the inspector title.
+    expect(document.activeElement?.className).toBe("vmem-graph-inspector-title");
+    expect(document.activeElement?.textContent).toBe("Beta");
   });
 
   test("similar provider refusal is displayed unchanged", async () => {
