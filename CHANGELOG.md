@@ -6,6 +6,10 @@ section. `## [Unreleased]` holds the work that no release has shipped yet.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-04
+
+Requires `@staix/vault-mem` 0.14.0.
+
 ### Changed
 
 - The graph canvas fills the panel's remaining width and height, with the inspector, filters, insights and legend in a scrolling column beside it (stacked below the canvas when the graph is narrower than 760px). The inspector now comes first.
