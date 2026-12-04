@@ -58,6 +58,16 @@ function browserStorage(): CacheStorage | undefined {
   }
 }
 
+function columnScrolls(column: HTMLElement): boolean {
+  return getComputedStyle(column).overflowY === "auto";
+}
+
+/** A selection made on the canvas (click, also of the note already selected, or arrow key) scrolls the side-by-side
+ *  details column back to the inspector at its top. The host page never scrolls. */
+function revealInspector(column: HTMLElement | null): void {
+  if (column && column.scrollTop !== 0 && columnScrolls(column)) column.scrollTop = 0;
+}
+
 export function layoutLabel(status: LayoutStatus): string {
   switch (status.kind) {
     case "idle": return "Layout not started";
@@ -178,7 +188,7 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
       if (cancelled) return;
       canvasRef.current = mountGraphCanvas(host, model, store.getState(), store.cachedPositions(), {
         onHover: (id) => store.hover(id),
-        onClick: (id) => store.select(id),
+        onClick: (id) => { store.select(id); if (id) revealInspector(sidebarRef.current); },
         onCamera: (ratio) => store.setCamera(ratio),
       }, deps);
       setCanvasReady(true);
@@ -249,16 +259,16 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
   }, [model, store, canvasReady, semanticEdges, moduleUrl]);
 
   useEffect(() => { canvasRef.current?.update(state); }, [state]);
-  // A canvas selection made while the details column is scrolled down brings the inspector back into view. Only the
-  // column's own scroll moves (side-by-side layout); stacked below the canvas, the page is left where it is. A
-  // selection made from inside the column (search results, insights) instead keeps the focused control in view, as
-  // the inspector above it grows.
+  // A selection made from inside the details column (search results, insights) keeps the focused control in view as
+  // the inspector above it grows. Only the column's own scroll moves, never the host page; stacked below the canvas
+  // the column does not scroll and nothing moves.
   useEffect(() => {
     const column = sidebarRef.current;
-    if (!state.selectedId || !column) return;
     const focused = document.activeElement;
-    if (focused instanceof HTMLElement && column.contains(focused)) { focused.scrollIntoView?.({ block: "nearest" }); return; }
-    if (column.scrollTop !== 0 && getComputedStyle(column).overflowY === "auto") column.scrollTop = 0;
+    if (!state.selectedId || !column || !(focused instanceof HTMLElement) || !column.contains(focused) || !columnScrolls(column)) return;
+    const box = column.getBoundingClientRect(), item = focused.getBoundingClientRect();
+    if (item.bottom > box.bottom) column.scrollTop += item.bottom - box.bottom;
+    else if (item.top < box.top) column.scrollTop -= box.top - item.top;
   }, [state.selectedId]);
   // The theme reaches the canvas through the container's computed tokens; re-read them after React applied the
   // new data-theme (this effect runs after commit).
@@ -299,7 +309,7 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
     else return;
     event.preventDefault();
     const id = store.getState().selectedId;
-    if (id && key.startsWith("Arrow")) canvasRef.current?.focusNode(id);
+    if (id && key.startsWith("Arrow")) { canvasRef.current?.focusNode(id); revealInspector(sidebarRef.current); }
   };
   const openNote = useCallback((id: string) => {
     const node = model.nodes.find((n) => n.id === id);
