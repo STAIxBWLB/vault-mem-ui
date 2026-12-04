@@ -686,6 +686,7 @@ body:has(> #vmem-ui-root) {
 .vmem-graph-sidebar {
   contain: size;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
   display: flex;
   flex-direction: column;
   gap: var(--vmem-space-3);
@@ -716,5 +717,6 @@ body:has(> #vmem-ui-root) {
   .vmem-graph-sidebar {
     contain: none;
     overflow: visible;
+    overscroll-behavior-y: auto;
   }
 }
