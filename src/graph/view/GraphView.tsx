@@ -123,6 +123,7 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
   const state = useSyncExternalStore(subscribe, store.getState, store.getState);
   const selectedTextId = useId();
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const sidebarRef = useRef<HTMLElement | null>(null);
   const canvasRef = useRef<GraphCanvasHandle | null>(null);
   const layoutRef = useRef<LayoutHandle | null>(null);
   const [canvasError, setCanvasError] = useState<string | null>(null);
@@ -248,6 +249,13 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
   }, [model, store, canvasReady, semanticEdges, moduleUrl]);
 
   useEffect(() => { canvasRef.current?.update(state); }, [state]);
+  // A selection made while the details column is scrolled down brings the inspector back into view. Only the
+  // column's own scroll moves (side-by-side layout); stacked below the canvas, the page is left where it is.
+  useEffect(() => {
+    const column = sidebarRef.current;
+    if (!state.selectedId || !column || column.scrollTop === 0 || getComputedStyle(column).overflowY !== "auto") return;
+    column.scrollTop = 0;
+  }, [state.selectedId]);
   // The theme reaches the canvas through the container's computed tokens; re-read them after React applied the
   // new data-theme (this effect runs after commit).
   useEffect(() => { canvasRef.current?.refreshTheme(); }, [themeKey]);
@@ -344,10 +352,10 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
         aria-describedby={selectedTextId}
         onKeyDown={onKey}
       />
-      {/* The inspector follows the chains list so a clicked note is described without scrolling past the filters. */}
-      <aside className="vmem-graph-sidebar" aria-label="Graph details">
-        {state.mode === "chains" && <GraphChainsPanel model={model} visibleIds={state.derived.visibleNodeIds} chainFocusIds={state.chainFocusIds} hasSupersedes={hasSupersedes} search={state.search} focus={focusChain} open={openNote} />}
+      {/* The inspector comes first, so a clicked note is described without scrolling past the chains or filters. */}
+      <aside ref={sidebarRef} className="vmem-graph-sidebar" aria-label="Graph details">
         <GraphInspector node={state.derived.visibleModel.nodes.find((node) => node.id === state.selectedId) ?? null} model={state.derived.visibleModel} open={openNote} link={link} similar={similarNotes} />
+        {state.mode === "chains" && <GraphChainsPanel model={model} visibleIds={state.derived.visibleNodeIds} chainFocusIds={state.chainFocusIds} hasSupersedes={hasSupersedes} search={state.search} focus={focusChain} open={openNote} />}
         <GraphFilterPanel state={state} store={store} />
         <GraphInsightsPanel model={state.derived.analysisModel} visibleIds={state.derived.visibleNodeIds} select={(id) => store.select(id)} />
         <GraphLegend state={state} themeKey={themeKey} />

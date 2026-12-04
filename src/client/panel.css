@@ -651,7 +651,9 @@ body:has(> #vmem-ui-root) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) clamp(17rem, 24cqi, 22rem);
   gap: var(--vmem-space-3);
-  min-height: 420px;
+  /* acon mounts the panel in an auto-height page, where flex growth has nothing to fill; the viewport floor keeps
+     the canvas near the window height there. 14rem covers the header, toolbar and status lines above and below. */
+  min-height: max(420px, calc(100dvh - 14rem));
 }
 .vmem-graph-canvas {
   position: relative;
@@ -702,6 +704,7 @@ body:has(> #vmem-ui-root) {
 @container (max-width: 760px) {
   .vmem-graph-body {
     flex: none;
+    min-height: 0;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(360px, 60dvh) auto;
   }
