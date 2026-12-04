@@ -653,10 +653,10 @@ body:has(> #vmem-ui-root) {
   gap: var(--vmem-space-3);
   min-height: 420px;
 }
-/* The panel mount (acon, standalone) is page-sized: acon gives it an auto-height page, where flex growth has
-   nothing to fill, so the canvas takes a viewport floor; 16rem covers the header, toolbar and status lines. An
-   embedded VaultGraphSurface renders no .vmem-root and sizes to its own container instead. */
-.vmem-root .vmem-graph-body {
+/* acon mounts the panel (.vmem-root) in an auto-height page, where flex growth has nothing to fill, so the canvas
+   takes a viewport floor; 16rem covers the header, toolbar and status lines. The standalone mount (#vmem-ui-root)
+   has the viewport height and an embedded VaultGraphSurface renders no .vmem-root, so both size to their container. */
+:not(#vmem-ui-root) > .vmem-root .vmem-graph-body {
   min-height: max(420px, calc(100dvh - 16rem));
 }
 .vmem-graph-canvas {
@@ -707,7 +707,7 @@ body:has(> #vmem-ui-root) {
 
 @container (max-width: 760px) {
   .vmem-graph-body,
-  .vmem-root .vmem-graph-body {
+  :not(#vmem-ui-root) > .vmem-root .vmem-graph-body {
     min-height: 0;
     flex: none;
     grid-template-columns: minmax(0, 1fr);

@@ -324,6 +324,12 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
     if (!node) return;
     if (!store.getState().derived.visibleNodeIds.has(node.id)) { store.setMode("global"); store.setProfile({ ...OPEN_PROFILE }); store.setSearch(""); }
     store.select(node.id); canvasRef.current?.focusNode(node.id);
+    // The new selection replaces the similar list and the button that had focus, so focus moves to the inspector's
+    // title (kept across the re-render). Side by side, only the column scrolls; stacked, the browser brings it into view.
+    const column = sidebarRef.current;
+    const title = column?.querySelector<HTMLElement>(".vmem-graph-inspector-title");
+    if (column && title && columnScrolls(column)) { title.focus({ preventScroll: true }); revealInspector(column); }
+    else title?.focus();
   }, contains: (path) => Boolean(similarNode(path)) } : undefined;
   let exportDisabledReason: string | undefined;
   if (canvasError) exportDisabledReason = "Export unavailable: the graph canvas could not start.";
