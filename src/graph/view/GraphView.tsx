@@ -334,6 +334,7 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
       {semanticError && <Notice tone="err">{semanticError}</Notice>}
       {state.derived.focusMissing ? <Notice tone="warn">The focused note is not in this graph. Choose Global view.</Notice> : null}
       {state.pathMissing ? <Notice tone="warn">No path connects these notes. Pick another endpoint.</Notice> : null}
+      <div className="vmem-graph-body">
       <div
         ref={hostRef}
         className="vmem-graph-canvas"
@@ -343,13 +344,15 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
         aria-describedby={selectedTextId}
         onKeyDown={onKey}
       />
+      {/* The inspector follows the chains list so a clicked note is described without scrolling past the filters. */}
       <aside className="vmem-graph-sidebar" aria-label="Graph details">
         {state.mode === "chains" && <GraphChainsPanel model={model} visibleIds={state.derived.visibleNodeIds} chainFocusIds={state.chainFocusIds} hasSupersedes={hasSupersedes} search={state.search} focus={focusChain} open={openNote} />}
-        <GraphFilterPanel state={state} store={store} />
-        <GraphLegend state={state} themeKey={themeKey} />
         <GraphInspector node={state.derived.visibleModel.nodes.find((node) => node.id === state.selectedId) ?? null} model={state.derived.visibleModel} open={openNote} link={link} similar={similarNotes} />
+        <GraphFilterPanel state={state} store={store} />
         <GraphInsightsPanel model={state.derived.analysisModel} visibleIds={state.derived.visibleNodeIds} select={(id) => store.select(id)} />
+        <GraphLegend state={state} themeKey={themeKey} />
       </aside>
+      </div>
       <p id={selectedTextId} className="vmem-sub" aria-live="polite">
         {selected ? `${selected.label}${selected.relPath ? "" : " (unresolved link)"} · ${selected.degree} links${state.path ? ` · path of ${state.path.length - 1} steps` : ""}` : "No note selected"}
       </p>

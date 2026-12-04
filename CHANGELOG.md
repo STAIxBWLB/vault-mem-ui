@@ -6,6 +6,11 @@ section. `## [Unreleased]` holds the work that no release has shipped yet.
 
 ## [Unreleased]
 
+### Changed
+
+- The graph canvas fills the panel's remaining width and height, with the inspector, filters, insights and legend in a scrolling column beside it (stacked below the canvas when the graph is narrower than 760px). The inspector now comes first.
+- The standalone host fills the browser window and uses the system sans-serif font; panels scroll inside it.
+
 ## [0.3.0] - 2026-12-02
 
 Requires `@staix/vault-mem` 0.14.0.

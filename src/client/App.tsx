@@ -148,7 +148,7 @@ export function App({ store }: { store: ClientStore }) {
   }, [store, openWrite]);
 
   return (
-    <div ref={rootRef}>
+    <div ref={rootRef} className="vmem-app">
       <PanelView
         state={state}
         onNavigate={(panel, params) => store.navigate(panel, params)}
