@@ -249,12 +249,16 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
   }, [model, store, canvasReady, semanticEdges, moduleUrl]);
 
   useEffect(() => { canvasRef.current?.update(state); }, [state]);
-  // A selection made while the details column is scrolled down brings the inspector back into view. Only the
-  // column's own scroll moves (side-by-side layout); stacked below the canvas, the page is left where it is.
+  // A canvas selection made while the details column is scrolled down brings the inspector back into view. Only the
+  // column's own scroll moves (side-by-side layout); stacked below the canvas, the page is left where it is. A
+  // selection made from inside the column (search results, insights) instead keeps the focused control in view, as
+  // the inspector above it grows.
   useEffect(() => {
     const column = sidebarRef.current;
-    if (!state.selectedId || !column || column.scrollTop === 0 || getComputedStyle(column).overflowY !== "auto") return;
-    column.scrollTop = 0;
+    if (!state.selectedId || !column) return;
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && column.contains(focused)) { focused.scrollIntoView?.({ block: "nearest" }); return; }
+    if (column.scrollTop !== 0 && getComputedStyle(column).overflowY === "auto") column.scrollTop = 0;
   }, [state.selectedId]);
   // The theme reaches the canvas through the container's computed tokens; re-read them after React applied the
   // new data-theme (this effect runs after commit).
