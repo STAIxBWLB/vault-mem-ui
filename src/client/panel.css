@@ -25,7 +25,7 @@ body:has(> #vmem-ui-root) {
   --vmem-line: var(--acon-line, #dcd3bf);
   --vmem-line-2: var(--acon-line-2, #b7ab8f);
   --vmem-accent: var(--acon-accent, #b23a26);
-  --vmem-danger: var(--acon-danger, #96382a);
+  --vmem-danger: var(--acon-err, #96382a);
   --vmem-warn: var(--acon-warn, #7a5520);
   --vmem-radius: var(--acon-radius-2, 8px);
   --vmem-space-2: var(--acon-space-2, 8px);
@@ -53,7 +53,7 @@ body:has(> #vmem-ui-root) {
   --vmem-line: var(--acon-line, #3d3729);
   --vmem-line-2: var(--acon-line-2, #585041);
   --vmem-accent: var(--acon-accent, #d96a4e);
-  --vmem-danger: var(--acon-danger, #d18074);
+  --vmem-danger: var(--acon-err, #d18074);
   --vmem-warn: var(--acon-warn, #d6b070);
 }
 
