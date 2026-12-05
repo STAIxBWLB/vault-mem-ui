@@ -31,9 +31,12 @@ describe("panel.css", () => {
     };
     // A button's label and fill as palette names, read from its own rule with the base .vmem-button rule underneath.
     const rule = (selector: string) => /\{([^}]*)\}/.exec(css.slice(css.indexOf(`${selector} {`)))?.[1] ?? "";
-    const prop = (selector: string, name: string) =>
-      new RegExp(`(?:^|\\s)${name}: var\\(--vmem-([a-z0-9-]+)\\)`).exec(rule(selector))?.[1]
-      ?? new RegExp(`(?:^|\\s)${name}: var\\(--vmem-([a-z0-9-]+)\\)`).exec(rule(".vmem-button"))?.[1];
+    // An own declaration that is not a palette variable cannot be checked, so it reads as missing and fails below.
+    const prop = (selector: string, name: string) => {
+      const own = new RegExp(`(?:^|\\s)${name}: ([^;]+);`).exec(rule(selector))?.[1];
+      const value = own ?? new RegExp(`(?:^|\\s)${name}: ([^;]+);`).exec(rule(".vmem-button"))?.[1];
+      return /^var\(--vmem-([a-z0-9-]+)\)$/.exec(value ?? "")?.[1];
+    };
     const buttons = ['.vmem-button', '.vmem-button-primary', '.vmem-button-danger', '.vmem-button[aria-pressed="true"]']
       .map((selector) => [prop(selector, "color"), prop(selector, "background")] as const);
     expect(buttons.every(([label, fill]) => label && fill)).toBe(true);
