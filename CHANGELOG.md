@@ -6,6 +6,10 @@ section. `## [Unreleased]` holds the work that no release has shipped yet.
 
 ## [Unreleased]
 
+### Changed
+
+- The built-in colours used when no console supplies its tokens (the standalone host, which maru opens) follow maru's hanji-ink palette in light and dark: warm paper and ink with a vermilion accent instead of cool white and blue. Console tokens still take priority.
+
 ## [0.5.0] - 2026-12-05
 
 Requires `@staix/vault-mem` 0.14.0.
