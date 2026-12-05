@@ -9,6 +9,8 @@ import {
 } from "./protocol";
 
 export const WORKER_START_TIMEOUT_MS = 5_000;
+/** Backstop for the console shim, which rejects on its own after its 10-second ready deadline. */
+export const HOST_WORKER_START_TIMEOUT_MS = 15_000;
 
 export interface LayoutCallbacks {
   onPositions(positions: Float32Array, iterations: number): void;
@@ -53,6 +55,8 @@ export interface StartLayoutOptions extends LayoutCallbacks {
   hostWorker?: () => Promise<Worker>;
   signal?: AbortSignal;
   startTimeoutMs?: number;
+  /** How long to wait for `hostWorker()` itself; defaults to HOST_WORKER_START_TIMEOUT_MS. */
+  hostStartTimeoutMs?: number;
 }
 
 const cachedOnly = (cause: string): CachedOnly => ({
@@ -69,14 +73,16 @@ export async function startLayout(options: StartLayoutOptions): Promise<LayoutHa
   let worker: Worker;
   try {
     if (options.hostWorker) {
-      // The shim's promise may never settle; the start timeout covers it, and a late worker is terminated on arrival.
+      // The shim's promise may never settle; a backstop past the console's own deadline covers it, and a late worker is
+      // terminated on arrival. The protocol handshake below keeps its own start timeout.
       const pending = options.hostWorker();
+      const hostTimeoutMs = options.hostStartTimeoutMs ?? HOST_WORKER_START_TIMEOUT_MS;
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const started = await Promise.race([pending, new Promise<null>((done) => { timer = setTimeout(() => done(null), startTimeoutMs); })])
+      const started = await Promise.race([pending, new Promise<null>((done) => { timer = setTimeout(() => done(null), hostTimeoutMs); })])
         .finally(() => clearTimeout(timer));
       if (!started) {
         void pending.then((late) => late.terminate(), () => {});
-        return cachedOnly(`the layout worker did not start within ${startTimeoutMs / 1000} s`);
+        return cachedOnly(`the console layout worker did not start within ${hostTimeoutMs / 1000} s`);
       }
       worker = started;
     } else {

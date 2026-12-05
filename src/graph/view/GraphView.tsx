@@ -230,8 +230,8 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
 
     const expanded = projection ? new Float32Array(model.nodes.length * 2) : undefined;
     if (expanded) model.nodes.forEach(({ id }, index) => expanded.set(livePosition(id, index), index * 2));
-    // A layout of a filtered subset never enters the plain cache: hidden notes would keep stale neighbours.
-    const saveable = !semanticEdges && layoutModel.nodes.length === model.nodes.length;
+    // Only a layout of every note and link enters the plain cache; a filtered one lacks notes or springs.
+    const saveable = !semanticEdges && layoutModel.nodes.length === model.nodes.length && layoutModel.edges.length === model.edges.length;
     const save = () => {
       if (latest && saveable) {
         store.savePositions(latest);
@@ -341,7 +341,7 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
     }
     return positions;
   };
-  const semanticOverLimit = Boolean(boundedModel && boundedModel.nodes.length > BOUNDED_NODE_LIMIT);
+  const semanticOverLimit = Boolean(boundedModel && (!boundedModel.nodes.length || boundedModel.nodes.length > BOUNDED_NODE_LIMIT));
   const semanticAvailable = layoutMode === "worker" || layoutMode === "bounded" || Boolean(boundedModel);
   const running = state.layout.kind === "running";
   const paused = state.layout.kind === "paused";

@@ -869,6 +869,30 @@ describe("link authoring", () => {
   });
 });
 
+test("a bounded layout with hidden links stays out of the position cache", async () => {
+  const fake = fakeCanvas();
+  const writes: string[] = [];
+  const storage = { getItem: () => null, setItem: (key: string) => { writes.push(key); } };
+  configureGraph({ canvasDeps: async () => fake.deps, storage });
+  const frames = () => act(async () => { for (let i = 0; i < 5; i++) await new Promise((done) => requestAnimationFrame(() => done(undefined))); });
+  await mount({ graph: { ...graph, edges: [graph.edges[0]!, { ...graph.edges[1]!, inferred: true }] }, graphStats: { vault: "demo", revision: "r1" } }, undefined, undefined, {
+    allowBoundedLayout: true,
+    async hostWorker() { throw new Error("shim refused"); },
+  });
+  await flush();
+  expect(container.textContent).toContain("Layout: bounded");
+  await frames();
+  // The full layout may already have saved; the layout without the inferred link settles and unmounts without saving.
+  const before = writes.length;
+  const toggle = [...container.querySelectorAll("label")].find((label) => label.textContent?.includes("Show inferred links"))!.querySelector("input")!;
+  await act(async () => toggle.click());
+  expect(container.textContent).toContain("1 links");
+  await frames();
+  act(() => root!.unmount());
+  root = null;
+  expect(writes.length).toBe(before);
+});
+
 test("a refused console worker keeps semantic layout available after filtering below the visible node cap", async () => {
   const fake = fakeCanvas();
   const writes: string[] = [];
