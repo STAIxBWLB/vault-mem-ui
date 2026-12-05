@@ -10,7 +10,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { CanvasDeps, GraphLike, SigmaLike } from "../../../src/graph/view/canvas";
 import { GraphPanel, configureGraph } from "../../../src/graph/view/GraphView.tsx";
-import { VaultGraphSurface, type GraphClientLayout, type GraphHostHooks, type GraphNoteTarget, type Host } from "../../../src/graph/client-entry.ts";
+import { VaultGraphSurface, type GraphClientLayout, type GraphHostHooks, type GraphNoteTarget, type Host, type VaultGraphSurfaceProps } from "../../../src/graph/client-entry.ts";
 import type { ActionInput, SnapshotReply } from "../../../src/client/host.ts";
 import type { ViewProps } from "../../../src/client/views/common.ts";
 import type { FromWorker, ToWorker } from "../../../src/graph/layout/protocol";
@@ -261,6 +261,32 @@ test("host focus selects and inspects without a canvas, and a vault switch repor
   await flush();
   expect(container.textContent).toContain("No notes to graph");
   expect(selections.map((target) => target?.id ?? null)).toEqual(["b", null]);
+});
+
+test("host focus centres after a same-render canvas rebuild, and a superseded deferred centre is dropped", async () => {
+  const fake = fakeCanvas();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  configureGraph({ moduleUrl: "x", canvasDeps: async () => { await gate; return fake.deps; }, createWorker: () => new FakeWorker() as unknown as Worker });
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  const host: Host = { mount: container, theme: () => ({ mode: "light" }), async snapshot() { return { graph, graphStats: { vault: "example" } }; }, async action() { return {}; } };
+  const render = (hooks: Partial<VaultGraphSurfaceProps>) => act(async () => root!.render(<VaultGraphSurface host={host} vault="example" {...hooks} />));
+  // Slow canvas: focus A before it exists, then the person clears the selection; startup must not centre A.
+  await render({ focus: { target: { id: "a", path: "notes/a.md" }, key: 1 } });
+  await flush();
+  expect(container.querySelector(".vmem-graph-inspector-title")?.textContent).toBe("Alpha");
+  const canvas = container.querySelector(".vmem-graph-canvas")!;
+  await act(async () => canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  await act(async () => { release(); await gate; });
+  await flush();
+  expect(fake.cameraMoves.length).toBe(0);
+  // Layout ownership changes in the same render as a new focus key: the canvas rebuilds, then centres B.
+  await render({ focus: { target: { id: "b", path: "notes/b.md" }, key: 2 }, onLayoutSave: () => {} });
+  await flush();
+  expect(container.querySelector(".vmem-graph-inspector-title")?.textContent).toBe("Beta");
+  expect(fake.cameraMoves.length).toBe(1);
 });
 
 test("host focus reveals a note hidden by search before selecting it", async () => {

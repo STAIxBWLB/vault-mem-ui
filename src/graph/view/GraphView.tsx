@@ -350,15 +350,17 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
     if (!store.getState().derived.visibleNodeIds.has(node.id)) { store.setMode("global"); store.setProfile({ ...OPEN_PROFILE }); store.setSearch(""); }
     store.select(node.id);
     revealInspector(sidebarRef.current);
-    // Selection and the inspector work without the canvas; only centring waits for it.
-    if (canvasReady) canvasRef.current?.focusNode(node.id);
+    // Selection and the inspector work without the canvas; only centring waits for it. The live handle decides:
+    // a canvas torn down in this same commit is already null here, while canvasReady still reads true.
+    if (canvasRef.current) canvasRef.current.focusNode(node.id);
     else pendingCenter.current = node.id;
     // Only a new key is a new request; the target object may be rebuilt on every host render.
   }, [focusRequest?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   const pendingCenter = useRef<string | null>(null);
   useEffect(() => {
     if (!canvasReady || !pendingCenter.current) return;
-    canvasRef.current?.focusNode(pendingCenter.current);
+    // A newer selection (or a filter that dropped the note) supersedes the deferred centring.
+    if (store.getState().selectedId === pendingCenter.current) canvasRef.current?.focusNode(pendingCenter.current);
     pendingCenter.current = null;
   }, [canvasReady]);
 
