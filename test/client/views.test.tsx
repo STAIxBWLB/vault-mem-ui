@@ -222,6 +222,8 @@ describe("PanelView", () => {
   test("the person's theme and motion choice reach the markup as attributes, never as inline style", () => {
     const dark = render(state({ theme: { mode: "dark" }, prefs: { ...DEFAULT_PREFS, theme: "dark" } }));
     expect(dark).toContain('data-theme="dark"');
+    expect(dark).not.toContain("data-theme-forced");
+    expect(render(state({ theme: { mode: "dark", forced: true }, prefs: { ...DEFAULT_PREFS, theme: "dark" } }))).toContain('data-theme-forced="dark"');
     const still = renderToStaticMarkup(
       <PanelView
         state={state()}

@@ -8,7 +8,7 @@ section. `## [Unreleased]` holds the work that no release has shipped yet.
 
 ### Changed
 
-- The built-in colours used when no console supplies its tokens (the standalone host, which maru opens) follow maru's hanji-ink palette in light and dark: warm paper and ink with a vermilion accent instead of cool white and blue. Console tokens still take priority.
+- The built-in colours used when no console supplies its tokens (the standalone host, which maru opens) follow maru's hanji-ink palette in light and dark: warm paper and ink with a vermilion accent instead of cool white and blue. Console tokens still take priority, now also in dark mode when the panel follows the console; only a light/dark choice that differs from the console's mode uses the built-in palette.
 
 ## [0.5.0] - 2026-12-05
 

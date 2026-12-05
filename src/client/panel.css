@@ -44,7 +44,22 @@ body:has(> #vmem-ui-root) {
   word-break: keep-all;
 }
 
+/* Dark that follows the host: the console's own (dark) tokens when it supplies them, maru's dark palette when not. */
 .vmem[data-theme="dark"] {
+  --vmem-bg: var(--acon-bg, #181510);
+  --vmem-surface: var(--acon-surface, #231f17);
+  --vmem-text: var(--acon-text, #f0ead9);
+  --vmem-text-2: var(--acon-text-2, #a29881);
+  --vmem-line: var(--acon-line, #3d3729);
+  --vmem-line-2: var(--acon-line-2, #585041);
+  --vmem-accent: var(--acon-accent, #d96a4e);
+  --vmem-danger: var(--acon-danger, #d18074);
+  --vmem-warn: var(--acon-warn, #d6b070);
+}
+
+/* The person chose the other mode than the host's: the host's tokens belong to the wrong mode, so the built-in palette
+   applies. */
+.vmem[data-theme-forced="dark"] {
   --vmem-bg: #181510;
   --vmem-surface: #231f17;
   --vmem-text: #f0ead9;
@@ -54,6 +69,18 @@ body:has(> #vmem-ui-root) {
   --vmem-accent: #d96a4e;
   --vmem-danger: #d18074;
   --vmem-warn: #d6b070;
+}
+
+.vmem[data-theme-forced="light"] {
+  --vmem-bg: #f5f1e6;
+  --vmem-surface: #fcfaf3;
+  --vmem-text: #221e15;
+  --vmem-text-2: #6c6353;
+  --vmem-line: #dcd3bf;
+  --vmem-line-2: #b7ab8f;
+  --vmem-accent: #b23a26;
+  --vmem-danger: #96382a;
+  --vmem-warn: #7a5520;
 }
 
 .vmem-head {

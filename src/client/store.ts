@@ -12,7 +12,8 @@ export interface ClientState {
   phase: "loading" | "ready" | "error";
   error?: string;
   prefs: Prefs;
-  theme: Theme;
+  /** `forced` marks a person's choice that differs from the host's mode, so the host's tokens no longer fit it. */
+  theme: Theme & { forced?: boolean };
   write: WriteState;
 }
 
@@ -40,8 +41,9 @@ export interface ClientStore {
 }
 
 /** `system` follows the host's mode; `light` and `dark` are the person's own choice for this panel. */
-export function resolveTheme(pref: ThemePref, hostTheme: Theme): Theme {
-  return pref === "system" ? hostTheme : { mode: pref, tokens: hostTheme.tokens };
+export function resolveTheme(pref: ThemePref, hostTheme: Theme): Theme & { forced?: boolean } {
+  if (pref === "system" || pref === hostTheme.mode) return hostTheme;
+  return { mode: pref, tokens: hostTheme.tokens, forced: true };
 }
 
 export function createStore(host: Host, options: StoreOptions = {}): ClientStore {

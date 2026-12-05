@@ -70,7 +70,7 @@ export function PanelView(props: PanelViewProps) {
   const state = props.state;
   const View = VIEWS[state.panel as keyof typeof VIEWS] ?? OverviewView;
   return (
-    <div className="vmem" data-theme={state.theme.mode} data-motion={props.reducedMotion ? "reduced" : undefined}>
+    <div className="vmem" data-theme={state.theme.mode} data-theme-forced={state.theme.forced ? state.theme.mode : undefined} data-motion={props.reducedMotion ? "reduced" : undefined}>
       <header className="vmem-head">
         <nav className="vmem-nav" aria-label="Vault panels">
           {PANEL_IDS.map((id) => (
