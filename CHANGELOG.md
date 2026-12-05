@@ -6,6 +6,10 @@ section. `## [Unreleased]` holds the work that no release has shipped yet.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-05
+
+Requires `@staix/vault-mem` 0.14.0.
+
 ### Added
 
 - `VaultGraphSurface` takes optional host hooks: `focus` to select, center and inspect a note, `onSelectionChange`, `marks` for badges on node labels, and `inspectorActions` for host content in the inspector. Their types (`GraphHostHooks`, `GraphFocusRequest`, `GraphNodeMark`) are exported from `./graph-client`.
