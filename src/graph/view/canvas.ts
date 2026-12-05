@@ -64,6 +64,8 @@ export interface GraphCanvasHandle {
   /** Applies a layout batch (model node order). */
   /** Positions in model order, or, with `ids`, positions for exactly those nodes in that order. */
   applyPositions(positions: ArrayLike<number>, ids?: readonly string[]): void;
+  /** Host marks: a changed badge rewrites only that node's label. */
+  setMarks(marks: ReadonlyMap<string, { badge: string }> | undefined): void;
   focusNode(id: string): void;
   /** Centre the camera on the extent of the selected nodes. */
   focusNodes(ids: readonly string[]): void;
@@ -122,6 +124,8 @@ export function mountGraphCanvas(
   let pathNodes = new Set<string>(state.path ?? []);
   let pathEdges = pathEdgeKeys(state.path);
   let neighbours = new Set<string>();
+  /** Badges currently drawn, by node id: the baseline for the next setMarks. */
+  const badges = new Map<string, string>();
 
 
   const sigma = deps.createSigma(graph, container, {
@@ -245,6 +249,15 @@ export function mountGraphCanvas(
         if (isUsableCoordinate(x) && isUsableCoordinate(y)) { attrs.x = x; attrs.y = y; }
         return attrs;
       }, { attributes: ["x", "y"] });
+    },
+    setMarks(next) {
+      for (const id of new Set([...badges.keys(), ...(next?.keys() ?? [])])) {
+        const badge = next?.get(id)?.badge || undefined;
+        const node = nodeById.get(id);
+        if (badge === badges.get(id) || !node || !graph.hasNode(id)) continue;
+        graph.mergeNodeAttributes(id, { label: badge ? `${badge} ${node.label}` : node.label });
+        if (badge) badges.set(id, badge); else badges.delete(id);
+      }
     },
     focusNode(id) {
       const d = sigma.getNodeDisplayData(id);

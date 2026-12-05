@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { Notice, WriteDialog } from "../../client/components.tsx";
 import type { Host } from "../../client/host.ts";
 import { createStore } from "../../client/store.ts";
-import type { GraphClientCallbacks } from "../client-types.ts";
-import { GraphPanel } from "./GraphView.tsx";
+import type { GraphClientCallbacks, GraphHostHooks } from "../client-types.ts";
+import { GraphPanel, type HostSession } from "./GraphView.tsx";
 
-export interface VaultGraphSurfaceProps extends GraphClientCallbacks {
+export interface VaultGraphSurfaceProps extends GraphClientCallbacks, GraphHostHooks {
   host: Host;
   vault?: string;
   /** Same-origin URL of the built panel module, which also runs the layout worker. */
@@ -14,14 +14,22 @@ export interface VaultGraphSurfaceProps extends GraphClientCallbacks {
 
 /** Embeds the graph and its write dialog using the consumer's provider and theme. */
 export function VaultGraphSurface(props: VaultGraphSurfaceProps) {
-  return <GraphSession key={props.vault || ""} {...props} />;
+  // Outlives the per-vault session, so the host hears that a selection ended when the vault or graph goes away.
+  const hostSession = useRef<HostSession>({ focusKey: undefined, selection: null });
+  return <GraphSession key={props.vault || ""} {...props} hostSession={hostSession} />;
 }
 
-function GraphSession({ host, vault, layoutWorkerUrl, ...callbacks }: VaultGraphSurfaceProps) {
+function GraphSession({ host, vault, layoutWorkerUrl, hostSession, ...callbacks }: VaultGraphSurfaceProps & { hostSession: { current: HostSession } }) {
   const store = useMemo(() => createStore(host, { initialPanel: "graph" }), [host]);
   const state = useSyncExternalStore(store.subscribe, store.getState, store.getState);
   useEffect(() => store.start(), [store]);
   useEffect(() => { store.show("graph", vault ? { vault } : {}); }, [store, vault]);
+  // While no graph is shown (a new vault loading, an error), any reported selection has ended.
+  useEffect(() => {
+    if (state.reply || hostSession.current.selection === null) return;
+    hostSession.current.selection = null;
+    callbacks.onSelectionChange?.(null);
+  });
 
   return (
     <div className="vmem" data-theme={state.theme.mode}>
@@ -40,6 +48,7 @@ function GraphSession({ host, vault, layoutWorkerUrl, ...callbacks }: VaultGraph
             graphSnapshot={store.graphSnapshot}
             beginWrite={(input) => void store.beginWrite(input)}
             callbacks={callbacks}
+            hostSession={hostSession}
             layoutWorkerUrl={layoutWorkerUrl}
           />
         )}

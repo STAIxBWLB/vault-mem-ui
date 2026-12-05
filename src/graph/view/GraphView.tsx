@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Empty, Notice } from "../../client/components.tsx";
 import { GraphExportButton } from "../../client/graph-export.tsx";
-import type { GraphClientCallbacks } from "../client-types.ts";
+import type { GraphClientCallbacks, GraphHostHooks, GraphNoteTarget } from "../client-types.ts";
 import type { GraphPositions } from "../export.ts";
 import type { SnapshotReply } from "../../client/host.ts";
 import { vaultParam, type ViewProps } from "../../client/views/common.ts";
@@ -95,22 +95,38 @@ export function declaredActions(reply: SnapshotReply): string[] {
   return Array.isArray(actions) ? actions.filter((action): action is string => typeof action === "string") : [];
 }
 
+/** Host hook bookkeeping that must outlive a rebuilt canvas, and for the graph client a remounted panel too. */
+export interface HostSession { focusKey: string | number | undefined; selection: string | null }
+
 interface GraphIntegration {
-  callbacks?: GraphClientCallbacks;
+  callbacks?: GraphClientCallbacks & GraphHostHooks;
+  hostSession?: { current: HostSession };
   layoutWorkerUrl?: string | URL;
 }
 
-export function GraphPanel({ reply, params, navigate, theme, beginWrite, graphSnapshot, hostWorker, allowBoundedLayout, callbacks, layoutWorkerUrl }: ViewProps & GraphIntegration) {
+export function GraphPanel({ reply, params, navigate, theme, beginWrite, graphSnapshot, hostWorker, allowBoundedLayout, callbacks, layoutWorkerUrl, hostSession: sharedSession }: ViewProps & GraphIntegration) {
   // Every poll or push hands over a new reply object; only a changed graph may rebuild the view (and its worker).
   // Content is compared exactly (no hash, so no collisions); the generation counter is the React key.
   const parsed = useMemo(() => readGraphInput(reply.graph), [reply.graph]);
   // Derived state (React's "store information from previous renders" pattern): a changed content bumps the
   // generation during render; no ref is written while rendering.
   const [seen, setSeen] = useState<{ content: string | null; generation: number }>({ content: null, generation: 0 });
-  const content = parsed ? graphContent(parsed) : null;
+  // The vault is part of the identity: identical content from another vault still starts a fresh view and selection.
+  const shownVault = (reply.graphStats as { vault?: string } | undefined)?.vault;
+  const content = parsed ? `${shownVault ?? ""}\n${graphContent(parsed)}` : null;
   if (content !== seen.content) setSeen({ content, generation: seen.generation + 1 });
   const generation = content !== seen.content ? seen.generation + 1 : seen.generation;
   const model = useMemo(() => (parsed ? buildGraphModel(parsed) : null), [generation]); // keyed on content, not identity
+  // Host hook bookkeeping lives above the generation-keyed canvas: a rebuilt canvas neither replays a consumed focus
+  // request nor forgets a selection the host was told about.
+  const ownSession = useRef<HostSession>({ focusKey: undefined, selection: null });
+  const hostSession = sharedSession ?? ownSession;
+  const showsCanvas = typeof reply.error !== "string" && Boolean(model?.nodes.length);
+  useEffect(() => {
+    if (showsCanvas || hostSession.current.selection === null) return;
+    hostSession.current.selection = null;
+    callbacks?.onSelectionChange?.(null);
+  });
   if (typeof reply.error === "string") return <><Notice tone="err">{reply.error}</Notice>{/restart from the first page/i.test(reply.error) && <button type="button" className="vmem-button" onClick={() => navigate("graph", vaultParam(params))}>First page</button>}</>;
   if (!model) {
     const reason = typeof reply.unavailable === "string" ? reply.unavailable : "this vmem provider does not send a graph snapshot yet (vault-mem #266); update @staix/vault-mem, then reload this panel";
@@ -118,10 +134,10 @@ export function GraphPanel({ reply, params, navigate, theme, beginWrite, graphSn
   }
   if (model.nodes.length === 0) return <Empty title="No notes to graph" hint="Add notes or links to the vault, then reload this panel." />;
   const stats = reply.graphStats as { revision?: string; vault?: string; placeholdersOmitted?: number } | undefined;
-  return <>{Number(stats?.placeholdersOmitted) > 0 && <Notice tone="warn">Some unresolved links were omitted by the provider because the graph reached its size limit.</Notice>}<GraphCanvasView key={generation} hostWorker={hostWorker} allowBoundedLayout={allowBoundedLayout} callbacks={callbacks} layoutWorkerUrl={layoutWorkerUrl} model={model} params={params} navigate={navigate} beginWrite={beginWrite} graphSnapshot={graphSnapshot} enrichment={reply.enrichment !== undefined} vault={stats?.vault} revision={stats?.revision} canLink={declaredActions(reply).includes("link")} themeKey={theme ? theme.mode + JSON.stringify(theme.tokens ?? {}) : ""} /></>;
+  return <>{Number(stats?.placeholdersOmitted) > 0 && <Notice tone="warn">Some unresolved links were omitted by the provider because the graph reached its size limit.</Notice>}<GraphCanvasView key={generation} hostSession={hostSession} hostWorker={hostWorker} allowBoundedLayout={allowBoundedLayout} callbacks={callbacks} layoutWorkerUrl={layoutWorkerUrl} model={model} params={params} navigate={navigate} beginWrite={beginWrite} graphSnapshot={graphSnapshot} enrichment={reply.enrichment !== undefined} vault={stats?.vault} revision={stats?.revision} canLink={declaredActions(reply).includes("link")} themeKey={theme ? theme.mode + JSON.stringify(theme.tokens ?? {}) : ""} /></>;
 }
 
-function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, enrichment, vault, revision, canLink, themeKey, callbacks, layoutWorkerUrl, hostWorker, allowBoundedLayout }: GraphIntegration & Pick<ViewProps, "hostWorker" | "allowBoundedLayout"> & { model: GraphModel; params: Record<string, string>; navigate: ViewProps["navigate"]; beginWrite: ViewProps["beginWrite"]; graphSnapshot: ViewProps["graphSnapshot"]; enrichment: boolean; vault?: string; revision?: string; canLink: boolean; themeKey: string }) {
+function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, enrichment, vault, revision, canLink, themeKey, callbacks, layoutWorkerUrl, hostWorker, allowBoundedLayout, hostSession }: GraphIntegration & Pick<ViewProps, "hostWorker" | "allowBoundedLayout"> & { hostSession: { current: HostSession }; model: GraphModel; params: Record<string, string>; navigate: ViewProps["navigate"]; beginWrite: ViewProps["beginWrite"]; graphSnapshot: ViewProps["graphSnapshot"]; enrichment: boolean; vault?: string; revision?: string; canLink: boolean; themeKey: string }) {
   const layoutSave = useRef(callbacks?.onLayoutSave);
   useEffect(() => { layoutSave.current = callbacks?.onLayoutSave; }, [callbacks?.onLayoutSave]);
   const hostLayout = callbacks?.initialLayout !== undefined || callbacks?.onLayoutSave !== undefined;
@@ -183,6 +199,9 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
     return () => { active = false; };
   }, [enrichment, vault, graphSnapshot, selected?.relPath]);
 
+  const pendingCenter = useRef<{ id: string; armed: boolean } | null>(null);
+  /** A host focus's selection: it shows the inspector, so the column must not scroll back to a focused control. */
+  const hostSelected = useRef<string | null>(null);
   useEffect(() => {
     setCanvasReady(false);
     setCanvasError(null);
@@ -196,6 +215,10 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
         onClick: (id) => { store.select(id); if (id) revealInspector(sidebarRef.current); },
         onCamera: (ratio) => store.setCamera(ratio),
       }, deps);
+      // A host focus that arrived while no canvas existed centres now, unless the selection has moved on since.
+      const pending = pendingCenter.current;
+      pendingCenter.current = null;
+      if (pending && store.getState().selectedId === pending.id) canvasRef.current.focusNode(pending.id);
       setCanvasReady(true);
     }).catch((error: unknown) => {
       if (cancelled) return;
@@ -321,10 +344,47 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
   }, [model, store, canvasReady, semanticEdges, moduleUrl, hostWorker, allowBoundedLayout, boundedModel]);
 
   useEffect(() => { canvasRef.current?.update(state); }, [state]);
+  // Every render: a host may edit its Map in place, and the canvas compares against the badges it actually shows.
+  useEffect(() => { if (canvasReady) canvasRef.current?.setMarks(callbacks?.marks); });
+
+  // Host focus: a new key selects the note, reveals it if a filter or view hides it, centres it and opens its inspector.
+  const focusRequest = callbacks?.focus ?? null;
+  useEffect(() => {
+    if (!focusRequest || Object.is(hostSession.current.focusKey, focusRequest.key)) return;
+    hostSession.current.focusKey = focusRequest.key;
+    const { target } = focusRequest;
+    // A vault-qualified request needs a known, matching vault; an unknown shown vault cannot be verified.
+    if (target.vault && target.vault !== (vault ?? params.vault)) return;
+    const node = model.nodes.find((item) => item.id === target.id) ?? (target.path ? model.nodes.find((item) => item.relPath === target.path) : undefined);
+    if (!node) return;
+    if (!store.getState().derived.visibleNodeIds.has(node.id)) { store.setMode("global"); store.setProfile({ ...OPEN_PROFILE }); store.setSearch(""); }
+    if (store.getState().selectedId !== node.id) hostSelected.current = node.id;
+    store.select(node.id);
+    revealInspector(sidebarRef.current);
+    // Selection and the inspector work without the canvas; only centring waits for it. The live handle decides:
+    // a canvas torn down in this same commit is already null here, while canvasReady still reads true.
+    if (canvasRef.current) canvasRef.current.focusNode(node.id);
+    else pendingCenter.current = { id: node.id, armed: false };
+    // Only a new key is a new request; the target object may be rebuilt on every host render.
+  }, [focusRequest?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Selection reports: every change, host focus included, and null when cleared or when a rebuilt graph drops it.
+  useEffect(() => {
+    // Once its note is selected, any selection away from a deferred host focus supersedes it, even if the person later
+    // returns to that note. (This effect can run before the focus's own select lands, hence the arming step.)
+    const pending = pendingCenter.current;
+    if (pending && state.selectedId === pending.id) pending.armed = true;
+    else if (pending?.armed) pendingCenter.current = null;
+    if (state.selectedId === hostSession.current.selection) return;
+    hostSession.current.selection = state.selectedId;
+    const node = state.selectedId ? model.nodes.find((item) => item.id === state.selectedId) : undefined;
+    callbacks?.onSelectionChange?.(node ? noteTarget(node) : null);
+  }, [state.selectedId]); // eslint-disable-line react-hooks/exhaustive-deps
   // A selection made from inside the details column (search results, insights) keeps the focused control in view as
   // the inspector above it grows. Only the column's own scroll moves, never the host page; stacked below the canvas
   // the column does not scroll and nothing moves.
   useEffect(() => {
+    if (state.selectedId && state.selectedId === hostSelected.current) { hostSelected.current = null; return; }
     const column = sidebarRef.current;
     const focused = document.activeElement;
     if (!state.selectedId || !column || !(focused instanceof HTMLElement) || !column.contains(focused) || !columnScrolls(column)) return;
@@ -376,6 +436,7 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
     const id = store.getState().selectedId;
     if (id && key.startsWith("Arrow")) { canvasRef.current?.focusNode(id); revealInspector(sidebarRef.current); }
   };
+  const noteTarget = (node: GraphModel["nodes"][number]): GraphNoteTarget => ({ vault: vault ?? params.vault, path: node.relPath ?? "", id: node.id });
   const openNote = useCallback((id: string) => {
     const node = model.nodes.find((n) => n.id === id);
     if (!node?.relPath) return;
@@ -440,7 +501,7 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
       />
       {/* The inspector comes first, so a clicked note is described without scrolling past the chains or filters. */}
       <aside ref={sidebarRef} className="vmem-graph-sidebar" aria-label="Graph details">
-        <GraphInspector node={state.derived.visibleModel.nodes.find((node) => node.id === state.selectedId) ?? null} model={state.derived.visibleModel} open={openNote} link={link} similar={similarNotes} />
+        <GraphInspector node={selected} model={state.derived.visibleModel} open={openNote} link={link} similar={similarNotes} mark={selected ? callbacks?.marks?.get(selected.id) : undefined} actions={selected && callbacks?.inspectorActions ? callbacks.inspectorActions(noteTarget(selected)) : undefined} />
         {state.mode === "chains" && <GraphChainsPanel model={model} visibleIds={state.derived.visibleNodeIds} chainFocusIds={state.chainFocusIds} hasSupersedes={hasSupersedes} search={state.search} focus={focusChain} open={openNote} />}
         <GraphFilterPanel state={state} store={store} />
         <GraphInsightsPanel model={state.derived.analysisModel} visibleIds={state.derived.visibleNodeIds} select={(id) => store.select(id)} />
@@ -448,7 +509,7 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
       </aside>
       </div>
       <p id={selectedTextId} className="vmem-sub" aria-live="polite">
-        {selected ? `${selected.label}${selected.relPath ? "" : " (unresolved link)"} · ${selected.degree} links${state.path ? ` · path of ${state.path.length - 1} steps` : ""}` : "No note selected"}
+        {selected ? `${callbacks?.marks?.get(selected.id) ? `${callbacks.marks.get(selected.id)!.label}: ` : ""}${selected.label}${selected.relPath ? "" : " (unresolved link)"} · ${selected.degree} links${state.path ? ` · path of ${state.path.length - 1} steps` : ""}` : "No note selected"}
       </p>
     </section>
   );

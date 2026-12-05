@@ -10,7 +10,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { CanvasDeps, GraphLike, SigmaLike } from "../../../src/graph/view/canvas";
 import { GraphPanel, configureGraph } from "../../../src/graph/view/GraphView.tsx";
-import { VaultGraphSurface, type GraphClientLayout, type GraphNoteTarget } from "../../../src/graph/client-entry.ts";
+import { VaultGraphSurface, type GraphClientLayout, type GraphHostHooks, type GraphNoteTarget, type Host, type VaultGraphSurfaceProps } from "../../../src/graph/client-entry.ts";
 import type { ActionInput, SnapshotReply } from "../../../src/client/host.ts";
 import type { ViewProps } from "../../../src/client/views/common.ts";
 import type { FromWorker, ToWorker } from "../../../src/graph/layout/protocol";
@@ -147,6 +147,205 @@ test("the graph subpath loads the requested vault and delegates note opening and
   expect(unpin.getAttribute("aria-pressed")).toBe("true");
   await act(async () => unpin.click());
   expect(saved).toEqual([{ positions: { a: [12, 34] }, pinnedIds: [] }]);
+});
+
+test("host hooks focus notes, report selection, mark labels and add inspector actions", async () => {
+  const fake = fakeCanvas();
+  configureGraph({ moduleUrl: "x", canvasDeps: async () => fake.deps, createWorker: () => new FakeWorker() as unknown as Worker });
+  const selections: (GraphNoteTarget | null)[] = [];
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  const host: Host = {
+    mount: container,
+    theme: () => ({ mode: "light" }),
+    async snapshot() { return { graph, graphStats: { vault: "example" } }; },
+    async action() { return {}; },
+  };
+  const render = (hooks: GraphHostHooks) => act(async () => root!.render(<VaultGraphSurface host={host} vault="example" onSelectionChange={(target) => selections.push(target)} {...hooks} />));
+  const favorite = new Map([["a", { badge: "★", label: "Favorite" }]]);
+  const actions = (on: boolean) => (target: GraphNoteTarget) => <button type="button">Favorite {target.id} {on ? "on" : "off"}</button>;
+  const title = () => container.querySelector(".vmem-graph-inspector-title")?.textContent;
+  const hostButton = () => container.querySelector(".vmem-graph-host-actions button")?.textContent;
+
+  await render({ focus: { target: { vault: "example", id: "b", path: "notes/b.md" }, key: 1 }, marks: favorite, inspectorActions: actions(false) });
+  await flush();
+  await render({ focus: { target: { vault: "example", id: "b", path: "notes/b.md" }, key: 1 }, marks: favorite, inspectorActions: actions(false) });
+  // AC1: focus selects, centres and opens the inspector; AC2 reports it.
+  expect(title()).toBe("Beta");
+  expect(fake.cameraMoves.length).toBe(1);
+  expect(selections).toEqual([{ vault: "example", path: "notes/b.md", id: "b" }]);
+  // AC4: the host's action renders for the selected note and follows host state.
+  expect(hostButton()).toBe("Favorite b off");
+  await render({ focus: { target: { vault: "example", id: "b", path: "notes/b.md" }, key: 1 }, marks: favorite, inspectorActions: actions(true) });
+  expect(hostButton()).toBe("Favorite b on");
+  // AC3: the mark prefixes the canvas label and is announced in the inspector; layout attributes stay.
+  expect(fake.attrs.get("a")!.label).toBe("★ Alpha");
+  expect(fake.attrs.get("b")!.label).toBe("Beta");
+  const before = { x: fake.attrs.get("a")!.x, y: fake.attrs.get("a")!.y };
+  await act(async () => fake.handlers.get("clickNode")!({ node: "a" }));
+  expect(title()).toBe("★Favorite: Alpha");
+  expect(container.querySelector(".vmem-graph-inspector-title .vmem-graph-mark")!.getAttribute("aria-hidden")).toBe("true");
+  expect(container.querySelector("[aria-live]")!.textContent).toStartWith("Favorite: Alpha");
+  expect(fake.attrs.get("a")).toMatchObject(before);
+  expect(container.textContent).toContain("3 notes");
+  // Same note, new key: focus again. Unknown note or another vault: nothing changes.
+  await render({ focus: { target: { vault: "example", id: "b", path: "notes/b.md" }, key: 2 }, marks: favorite, inspectorActions: actions(true) });
+  expect(title()).toBe("Beta");
+  await render({ focus: { target: { vault: "example", id: "missing", path: "notes/missing.md" }, key: 3 }, marks: favorite, inspectorActions: actions(true) });
+  await render({ focus: { target: { vault: "other", id: "a", path: "notes/a.md" }, key: 4 }, marks: favorite, inspectorActions: actions(true) });
+  expect(title()).toBe("Beta");
+  // Clearing reports null; removing the mark restores the label.
+  const canvas = container.querySelector(".vmem-graph-canvas")!;
+  await act(async () => canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  await render({ focus: { target: { vault: "example", id: "missing", path: "notes/missing.md" }, key: 4 }, marks: new Map(), inspectorActions: actions(true) });
+  expect(fake.attrs.get("a")!.label).toBe("Alpha");
+  expect(selections).toEqual([
+    { vault: "example", path: "notes/b.md", id: "b" },
+    { vault: "example", path: "notes/a.md", id: "a" },
+    { vault: "example", path: "notes/b.md", id: "b" },
+    null,
+  ]);
+});
+
+test("host hooks survive a rebuilt graph: no focus replay, cleared selection reported, in-place mark edits applied", async () => {
+  const fake = fakeCanvas();
+  configureGraph({ moduleUrl: "x", canvasDeps: async () => fake.deps, createWorker: () => new FakeWorker() as unknown as Worker });
+  const selections: (GraphNoteTarget | null)[] = [];
+  const marks = new Map([["a", { badge: "★", label: "Favorite" }]]);
+  const hooks: GraphHostHooks = { focus: { target: { id: "a", path: "notes/a.md" }, key: 1 }, marks, onSelectionChange: (target) => selections.push(target) };
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  const render = (reply: Record<string, unknown>) => act(async () => root!.render(<GraphPanel reply={reply} params={{}} navigate={() => {}} beginWrite={() => {}} callbacks={hooks} />));
+  const title = () => container.querySelector(".vmem-graph-inspector-title")?.textContent ?? null;
+  await render({ graph, graphStats: { vault: "example" } });
+  await flush();
+  expect(title()).toBe("★Favorite: Alpha");
+  await act(async () => fake.handlers.get("clickNode")!({ node: "b" }));
+  // In-place edit of the same Map: the canvas follows the badges it actually shows.
+  marks.delete("a");
+  marks.set("b", { badge: "★", label: "Favorite" });
+  await render({ graph, graphStats: { vault: "example" } });
+  expect(fake.attrs.get("a")!.label).toBe("Alpha");
+  expect(fake.attrs.get("b")!.label).toBe("★ Beta");
+  // A changed graph rebuilds the canvas: key 1 was consumed, so A is not focused again, and the lost selection is
+  // reported as cleared.
+  const changed = { ...graph, nodes: [...graph.nodes, { id: "d", label: "Delta", relPath: "notes/d.md" }] };
+  await render({ graph: changed, graphStats: { vault: "example" } });
+  await flush();
+  expect(title()).toBeNull();
+  // An empty graph after a selection also reports the clear.
+  await act(async () => fake.handlers.get("clickNode")!({ node: "d" }));
+  await render({ graph: { nodes: [], edges: [] }, graphStats: { vault: "example" } });
+  expect(selections.map((target) => target?.id ?? null)).toEqual(["a", "b", null, "d", null]);
+});
+
+test("host focus selects and inspects without a canvas, and a vault switch reports the cleared selection", async () => {
+  configureGraph({ moduleUrl: "x", canvasDeps: async () => { throw new Error("no canvas"); } });
+  const selections: (GraphNoteTarget | null)[] = [];
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  const host: Host = {
+    mount: container,
+    theme: () => ({ mode: "light" }),
+    async snapshot(input) { return input.vault === "empty" ? { graph: { nodes: [], edges: [] }, graphStats: { vault: "empty" } } : { graph, graphStats: { vault: "example" } }; },
+    async action() { return {}; },
+  };
+  const render = (vault: string) => act(async () => root!.render(<VaultGraphSurface host={host} vault={vault} focus={{ target: { id: "b", path: "notes/b.md" }, key: 1 }} onSelectionChange={(target) => selections.push(target)} />));
+  await render("example");
+  await flush();
+  expect(container.textContent).toContain("Export unavailable: the graph canvas could not start.");
+  expect(container.querySelector(".vmem-graph-inspector-title")?.textContent).toBe("Beta");
+  await render("empty");
+  await flush();
+  expect(container.textContent).toContain("No notes to graph");
+  expect(selections.map((target) => target?.id ?? null)).toEqual(["b", null]);
+});
+
+test("host focus centres after a same-render canvas rebuild, and a superseded deferred centre is dropped", async () => {
+  const fake = fakeCanvas();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  configureGraph({ moduleUrl: "x", canvasDeps: async () => { await gate; return fake.deps; }, createWorker: () => new FakeWorker() as unknown as Worker });
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  const host: Host = { mount: container, theme: () => ({ mode: "light" }), async snapshot() { return { graph, graphStats: { vault: "example" } }; }, async action() { return {}; } };
+  const render = (hooks: Partial<VaultGraphSurfaceProps>) => act(async () => root!.render(<VaultGraphSurface host={host} vault="example" {...hooks} />));
+  // Slow canvas: focus A before it exists, then the person clears the selection; startup must not centre A.
+  await render({ focus: { target: { id: "a", path: "notes/a.md" }, key: 1 } });
+  await flush();
+  expect(container.querySelector(".vmem-graph-inspector-title")?.textContent).toBe("Alpha");
+  const canvas = container.querySelector(".vmem-graph-canvas")!;
+  await act(async () => canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  // Returning to A through search is the person's own selection, not the superseded host request.
+  const input = container.querySelector<HTMLInputElement>("#vmem-graph-search")!;
+  const propsKey = Object.keys(input).find((key) => key.startsWith("__reactProps$"))!;
+  const props = (input as unknown as Record<string, { onChange(event: { currentTarget: HTMLInputElement }): void }>)[propsKey]!;
+  await act(async () => { input.value = "alpha"; props.onChange({ currentTarget: input }); });
+  const result = [...container.querySelectorAll("button")].find((button) => button.textContent === "Alpha")!;
+  await act(async () => result.click());
+  expect(container.querySelector(".vmem-graph-inspector-title")?.textContent).toBe("Alpha");
+  await act(async () => { release(); await gate; });
+  await flush();
+  expect(fake.cameraMoves.length).toBe(0);
+  // Layout ownership changes in the same render as a new focus key: the canvas rebuilds, then centres B.
+  await render({ focus: { target: { id: "b", path: "notes/b.md" }, key: 2 }, onLayoutSave: () => {} });
+  await flush();
+  expect(container.querySelector(".vmem-graph-inspector-title")?.textContent).toBe("Beta");
+  expect(fake.cameraMoves.length).toBe(1);
+});
+
+test("a vault-qualified focus is ignored when the shown vault is unknown", async () => {
+  const fake = fakeCanvas();
+  configureGraph({ moduleUrl: "x", canvasDeps: async () => fake.deps, createWorker: () => new FakeWorker() as unknown as Worker });
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  const host: Host = { mount: container, theme: () => ({ mode: "light" }), async snapshot() { return { graph }; }, async action() { return {}; } };
+  await act(async () => root!.render(<VaultGraphSurface host={host} focus={{ target: { vault: "other", id: "a", path: "notes/a.md" }, key: 1 }} />));
+  await flush();
+  expect(container.querySelector(".vmem-graph-inspector-title")).toBeNull();
+});
+
+test("identical graph content from another vault starts a fresh selection and reports the clear", async () => {
+  const fake = fakeCanvas();
+  configureGraph({ moduleUrl: "x", canvasDeps: async () => fake.deps, createWorker: () => new FakeWorker() as unknown as Worker });
+  const selections: (GraphNoteTarget | null)[] = [];
+  const hooks: GraphHostHooks = { onSelectionChange: (target) => selections.push(target) };
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  const render = (vault: string) => act(async () => root!.render(<GraphPanel reply={{ graph, graphStats: { vault } }} params={{}} navigate={() => {}} beginWrite={() => {}} callbacks={hooks} />));
+  await render("one");
+  await flush();
+  await act(async () => fake.handlers.get("clickNode")!({ node: "a" }));
+  await render("two");
+  await flush();
+  expect(container.querySelector(".vmem-graph-inspector-title")).toBeNull();
+  expect(selections).toEqual([{ vault: "one", path: "notes/a.md", id: "a" }, null]);
+});
+
+test("host focus reveals a note hidden by search before selecting it", async () => {
+  const fake = fakeCanvas();
+  configureGraph({ moduleUrl: "x", canvasDeps: async () => fake.deps, createWorker: () => new FakeWorker() as unknown as Worker });
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  const host: Host = { mount: container, theme: () => ({ mode: "light" }), async snapshot() { return { graph, graphStats: { vault: "example" } }; }, async action() { return {}; } };
+  const render = (key: number) => act(async () => root!.render(<VaultGraphSurface host={host} vault="example" focus={key ? { target: { id: "c", path: "" }, key } : null} />));
+  await render(0);
+  await flush();
+  const input = container.querySelector<HTMLInputElement>("#vmem-graph-search")!;
+  const propsKey = Object.keys(input).find((key) => key.startsWith("__reactProps$"))!;
+  const props = (input as unknown as Record<string, { onChange(event: { currentTarget: HTMLInputElement }): void }>)[propsKey]!;
+  await act(async () => { input.value = "alpha"; props.onChange({ currentTarget: input }); });
+  expect(container.textContent).toContain("2 notes");
+  await render(1);
+  expect(container.textContent).toContain("3 notes");
+  expect(container.querySelector(".vmem-graph-inspector-title")?.textContent).toBe("Gamma");
 });
 
 describe("GraphPanel", () => {
