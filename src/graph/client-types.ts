@@ -34,8 +34,8 @@ export interface GraphNodeMark {
 /** Optional host hooks; the package stores none of this and reads it on every render. */
 export interface GraphHostHooks {
   /** When `key` changes, the note is selected, centred and its inspector opened. A note hidden by the current filter
-   *  or view is revealed first, as Similar notes does: global view, filters and search cleared. An unknown note or one
-   *  from another vault is ignored. */
+   *  or view is revealed first, as Similar notes does: global view, filters and search cleared. An unknown note is ignored,
+   *  as is a target whose `vault` does not match the shown vault, or names one when the shown vault is unknown. */
   focus?: GraphFocusRequest | null;
   /** Fires when the selection changes, including after a host focus, and with null when it is cleared. `path` is
    *  empty for an unresolved link target, which has no file. */

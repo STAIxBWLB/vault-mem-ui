@@ -344,7 +344,8 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
     if (!focusRequest || hostSession.current.focusKey === focusRequest.key) return;
     hostSession.current.focusKey = focusRequest.key;
     const { target } = focusRequest;
-    if (target.vault && (vault ?? params.vault) && target.vault !== (vault ?? params.vault)) return;
+    // A vault-qualified request needs a known, matching vault; an unknown shown vault cannot be verified.
+    if (target.vault && target.vault !== (vault ?? params.vault)) return;
     const node = model.nodes.find((item) => item.id === target.id) ?? (target.path ? model.nodes.find((item) => item.relPath === target.path) : undefined);
     if (!node) return;
     if (!store.getState().derived.visibleNodeIds.has(node.id)) { store.setMode("global"); store.setProfile({ ...OPEN_PROFILE }); store.setSearch(""); }
@@ -499,7 +500,7 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
       </aside>
       </div>
       <p id={selectedTextId} className="vmem-sub" aria-live="polite">
-        {selected ? `${selected.label}${selected.relPath ? "" : " (unresolved link)"} · ${selected.degree} links${state.path ? ` · path of ${state.path.length - 1} steps` : ""}` : "No note selected"}
+        {selected ? `${callbacks?.marks?.get(selected.id) ? `${callbacks.marks.get(selected.id)!.label}: ` : ""}${selected.label}${selected.relPath ? "" : " (unresolved link)"} · ${selected.degree} links${state.path ? ` · path of ${state.path.length - 1} steps` : ""}` : "No note selected"}
       </p>
     </section>
   );

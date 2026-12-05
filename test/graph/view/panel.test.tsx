@@ -186,6 +186,7 @@ test("host hooks focus notes, report selection, mark labels and add inspector ac
   await act(async () => fake.handlers.get("clickNode")!({ node: "a" }));
   expect(title()).toBe("★Favorite: Alpha");
   expect(container.querySelector(".vmem-graph-inspector-title .vmem-graph-mark")!.getAttribute("aria-hidden")).toBe("true");
+  expect(container.querySelector("[aria-live]")!.textContent).toStartWith("Favorite: Alpha");
   expect(fake.attrs.get("a")).toMatchObject(before);
   expect(container.textContent).toContain("3 notes");
   // Same note, new key: focus again. Unknown note or another vault: nothing changes.
@@ -287,6 +288,18 @@ test("host focus centres after a same-render canvas rebuild, and a superseded de
   await flush();
   expect(container.querySelector(".vmem-graph-inspector-title")?.textContent).toBe("Beta");
   expect(fake.cameraMoves.length).toBe(1);
+});
+
+test("a vault-qualified focus is ignored when the shown vault is unknown", async () => {
+  const fake = fakeCanvas();
+  configureGraph({ moduleUrl: "x", canvasDeps: async () => fake.deps, createWorker: () => new FakeWorker() as unknown as Worker });
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  const host: Host = { mount: container, theme: () => ({ mode: "light" }), async snapshot() { return { graph }; }, async action() { return {}; } };
+  await act(async () => root!.render(<VaultGraphSurface host={host} focus={{ target: { vault: "other", id: "a", path: "notes/a.md" }, key: 1 }} />));
+  await flush();
+  expect(container.querySelector(".vmem-graph-inspector-title")).toBeNull();
 });
 
 test("host focus reveals a note hidden by search before selecting it", async () => {
