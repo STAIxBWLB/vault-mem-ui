@@ -149,6 +149,40 @@ test("the graph subpath loads the requested vault and delegates note opening and
   expect(saved).toEqual([{ positions: { a: [12, 34] }, pinnedIds: [] }]);
 });
 
+test("the graph surface marks a saved theme that differs from the host's mode, so built-in colours apply", async () => {
+  const fake = fakeCanvas();
+  configureGraph({ moduleUrl: "x", canvasDeps: async () => fake.deps, createWorker: () => new FakeWorker() as unknown as Worker });
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  localStorage.setItem("vmem-ui:prefs", JSON.stringify({ theme: "dark" }));
+  try {
+    const host: Host = { mount: container, theme: () => ({ mode: "light", tokens: { accent: "#123456" } }), async snapshot() { return { graph }; }, async action() { return {}; } };
+    await act(async () => root!.render(<VaultGraphSurface host={host} />));
+    await flush();
+    const surface = container.querySelector(".vmem")!;
+    expect(surface.getAttribute("data-theme")).toBe("dark");
+    expect(surface.getAttribute("data-theme-forced")).toBe("dark");
+  } finally {
+    localStorage.removeItem("vmem-ui:prefs");
+  }
+});
+
+test("the canvas re-reads its colours when only the forced state of the theme changes", async () => {
+  const fake = fakeCanvas();
+  configureGraph({ moduleUrl: "x", canvasDeps: async () => fake.deps, createWorker: () => new FakeWorker() as unknown as Worker });
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  const render = (theme: { mode: "dark"; forced?: boolean }) => act(async () => root!.render(<GraphPanel reply={{ graph }} params={{}} navigate={() => {}} beginWrite={() => {}} theme={theme} />));
+  await render({ mode: "dark", forced: true });
+  await flush();
+  fake.attrs.set("a", { ...fake.attrs.get("a")!, color: "#000001" });
+  // The host switched to dark: same mode, no tokens map, but the built-in palette gave way to the host's CSS tokens.
+  await render({ mode: "dark" });
+  expect(fake.attrs.get("a")!.color).not.toBe("#000001");
+});
+
 test("host hooks focus notes, report selection, mark labels and add inspector actions", async () => {
   const fake = fakeCanvas();
   configureGraph({ moduleUrl: "x", canvasDeps: async () => fake.deps, createWorker: () => new FakeWorker() as unknown as Worker });

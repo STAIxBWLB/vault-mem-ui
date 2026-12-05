@@ -1,5 +1,6 @@
 /* The panel's one stylesheet. Colour comes from acon's tokens when the console supplies them and from the
-   fallbacks below in the standalone host; the person's own light/dark choice overrides both. */
+   fallbacks below in the standalone host (maru's hanji-ink palette, light and dark); the person's own light/dark
+   choice overrides both. */
 
 /* Standalone host only (acon mounts elsewhere): the page is the viewport, so panels fill it and scroll inside. */
 body:has(> #vmem-ui-root) {
@@ -17,15 +18,15 @@ body:has(> #vmem-ui-root) {
 }
 
 .vmem {
-  --vmem-bg: var(--acon-bg, #ffffff);
-  --vmem-surface: var(--acon-surface, #f7f8fa);
-  --vmem-text: var(--acon-text, #14181f);
-  --vmem-text-2: var(--acon-text-2, #5a6472);
-  --vmem-line: var(--acon-line, #e3e7ee);
-  --vmem-line-2: var(--acon-line-2, #cfd6e2);
-  --vmem-accent: var(--acon-accent, #2456aa);
-  --vmem-danger: var(--acon-danger, #b3261e);
-  --vmem-warn: var(--acon-warn, #8a5a00);
+  --vmem-bg: var(--acon-bg, #f5f1e6);
+  --vmem-surface: var(--acon-surface, #fcfaf3);
+  --vmem-text: var(--acon-text, #221e15);
+  --vmem-text-2: var(--acon-text-2, #6c6353);
+  --vmem-line: var(--acon-line, #dcd3bf);
+  --vmem-line-2: var(--acon-line-2, #b7ab8f);
+  --vmem-accent: var(--acon-accent, #b23a26);
+  --vmem-danger: var(--acon-err, #96382a);
+  --vmem-warn: var(--acon-warn, #7a5520);
   --vmem-radius: var(--acon-radius-2, 8px);
   --vmem-space-2: var(--acon-space-2, 8px);
   --vmem-space-3: var(--acon-space-3, 12px);
@@ -43,16 +44,43 @@ body:has(> #vmem-ui-root) {
   word-break: keep-all;
 }
 
+/* Dark that follows the host: the console's own (dark) tokens when it supplies them, maru's dark palette when not. */
 .vmem[data-theme="dark"] {
-  --vmem-bg: #11151b;
-  --vmem-surface: #171c24;
-  --vmem-text: #e7ecf3;
-  --vmem-text-2: #9aa4b2;
-  --vmem-line: #242c38;
-  --vmem-line-2: #313b4a;
-  --vmem-accent: #7aa2f7;
-  --vmem-danger: #f07a72;
-  --vmem-warn: #e3b341;
+  --vmem-bg: var(--acon-bg, #181510);
+  --vmem-surface: var(--acon-surface, #231f17);
+  --vmem-text: var(--acon-text, #f0ead9);
+  --vmem-text-2: var(--acon-text-2, #a29881);
+  --vmem-line: var(--acon-line, #3d3729);
+  --vmem-line-2: var(--acon-line-2, #585041);
+  --vmem-accent: var(--acon-accent, #d96a4e);
+  --vmem-danger: var(--acon-err, #d18074);
+  --vmem-warn: var(--acon-warn, #d6b070);
+}
+
+/* The person chose the other mode than the host's: the host's tokens belong to the wrong mode, so the built-in palette
+   applies. */
+.vmem[data-theme-forced="dark"] {
+  --vmem-bg: #181510;
+  --vmem-surface: #231f17;
+  --vmem-text: #f0ead9;
+  --vmem-text-2: #a29881;
+  --vmem-line: #3d3729;
+  --vmem-line-2: #585041;
+  --vmem-accent: #d96a4e;
+  --vmem-danger: #d18074;
+  --vmem-warn: #d6b070;
+}
+
+.vmem[data-theme-forced="light"] {
+  --vmem-bg: #f5f1e6;
+  --vmem-surface: #fcfaf3;
+  --vmem-text: #221e15;
+  --vmem-text-2: #6c6353;
+  --vmem-line: #dcd3bf;
+  --vmem-line-2: #b7ab8f;
+  --vmem-accent: #b23a26;
+  --vmem-danger: #96382a;
+  --vmem-warn: #7a5520;
 }
 
 .vmem-head {
@@ -572,7 +600,7 @@ body:has(> #vmem-ui-root) {
   display: grid;
   place-items: center;
   padding: var(--vmem-space-4);
-  background: rgba(8, 10, 14, 0.45);
+  background: rgba(34, 30, 21, 0.45);
 }
 
 .vmem-dialog {

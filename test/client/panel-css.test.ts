@@ -26,12 +26,15 @@ describe("panel.css", () => {
     expect(withoutToken).toEqual([]);
   });
 
-  test("the person's own light/dark choice overrides the host's tokens", () => {
-    const dark = /\.vmem\[data-theme="dark"\] \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
-    for (const name of ["bg", "surface", "text", "accent"]) {
-      expect(dark).toContain(`--vmem-${name}:`);
+  test("dark that follows the host keeps its tokens; a person's choice against the host's mode overrides them", () => {
+    const block = (selector: string) => new RegExp(`\\.vmem\\[${selector}\\] \\{([\\s\\S]*?)\\n\\}`).exec(css)?.[1] ?? "";
+    const followed = block('data-theme="dark"');
+    for (const name of ["bg", "surface", "text", "accent"]) expect(followed).toContain(`--vmem-${name}: var(--acon-${name},`);
+    for (const mode of ["dark", "light"]) {
+      const forced = block(`data-theme-forced="${mode}"`);
+      for (const name of ["bg", "surface", "text", "accent"]) expect(forced).toContain(`--vmem-${name}:`);
+      expect(forced).not.toContain("var(--acon-");
     }
-    expect(dark).not.toContain("var(--acon-");
   });
 
   test("reduced motion turns off both transitions and animations, for the whole panel", () => {

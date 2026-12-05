@@ -54,9 +54,12 @@ describe("resolveTheme", () => {
   test("system follows the host, and the person's own choice keeps the host's tokens", () => {
     const hostTheme = { mode: "dark" as const, tokens: { accent: "#f80" } };
     expect(resolveTheme("system", hostTheme)).toEqual(hostTheme);
-    expect(resolveTheme("light", hostTheme)).toEqual({ mode: "light", tokens: { accent: "#f80" } });
+    expect(resolveTheme("light", hostTheme)).toEqual({ mode: "light", tokens: { accent: "#f80" }, forced: true });
+    // Choosing the host's own mode is the same as following it: the host's tokens still fit.
+    expect(resolveTheme("dark", hostTheme)).toEqual(hostTheme);
     const own = resolveTheme("dark", { mode: "light" });
     expect(own.mode).toBe("dark");
+    expect(own.forced).toBe(true);
     expect(own.tokens).toBeUndefined();
   });
 });
