@@ -25,7 +25,18 @@ describe("panel.css", () => {
     } as const;
     const body = (selector: string) => new RegExp(`${selector.replace(/[.[\]"]/g, "\\$&")} \\{([\\s\\S]*?)\\n\\}`).exec(css)?.[1] ?? "";
     // The colour a declaration resolves to without host tokens: the fallback of var(--acon-x, #...), or the plain value.
-    const builtIn = (block: string, name: string) => new RegExp(`--vmem-${name}: (?:var\\(--acon-[a-z0-9-]+, )?(#[0-9a-f]{6})`).exec(block)?.[1];
+    const builtIn = (block: string, name: string) => {
+      const match = new RegExp(`--vmem-${name}: (?:var\\(--acon-[a-z0-9-]+, (#[0-9a-f]{6})\\)|(#[0-9a-f]{6}));`).exec(block);
+      return match?.[1] ?? match?.[2];
+    };
+    // A button's label and fill as palette names, read from its own rule with the base .vmem-button rule underneath.
+    const rule = (selector: string) => /\{([^}]*)\}/.exec(css.slice(css.indexOf(`${selector} {`)))?.[1] ?? "";
+    const prop = (selector: string, name: string) =>
+      new RegExp(`(?:^|\\s)${name}: var\\(--vmem-([a-z0-9-]+)\\)`).exec(rule(selector))?.[1]
+      ?? new RegExp(`(?:^|\\s)${name}: var\\(--vmem-([a-z0-9-]+)\\)`).exec(rule(".vmem-button"))?.[1];
+    const buttons = ['.vmem-button', '.vmem-button-primary', '.vmem-button-danger', '.vmem-button[aria-pressed="true"]']
+      .map((selector) => [prop(selector, "color"), prop(selector, "background")] as const);
+    expect(buttons.every(([label, fill]) => label && fill)).toBe(true);
     const blocks = {
       light: [body(".vmem"), body('.vmem[data-theme-forced="light"]')],
       dark: [body('.vmem[data-theme="dark"]'), body('.vmem[data-theme-forced="dark"]')],
@@ -35,10 +46,11 @@ describe("panel.css", () => {
         for (const [name, value] of Object.entries(MARU[mode])) expect([mode, name, builtIn(block, name)]).toEqual([mode, name, value]);
       }
       const p = MARU[mode];
-      // Text-like colours on both backgrounds, and the primary button's label (--vmem-bg) on the accent.
+      // Text-like colours on both backgrounds, and each button's label on its own fill.
+      const tone = (name: string) => (p as Record<string, string>)[name]!;
       const pairs: [string, string][] = [
         ...(["text", "text-2", "accent", "danger", "warn"] as const).flatMap((fg) => [[p[fg], p.bg], [p[fg], p.surface]] as [string, string][]),
-        [p.bg, p.accent],
+        ...buttons.map(([label, fill]) => [tone(label!), tone(fill!)] as [string, string]),
       ];
       for (const [fg, bg] of pairs) expect([mode, fg, bg, contrast(fg, bg) >= 4.5]).toEqual([mode, fg, bg, true]);
     }
