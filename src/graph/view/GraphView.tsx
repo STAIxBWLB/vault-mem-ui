@@ -14,6 +14,7 @@ import { vaultParam, type ViewProps } from "../../client/views/common.ts";
 import { linkAction } from "../../client/write.ts";
 import { BOUNDED_FILTER_HINT, BOUNDED_NODE_LIMIT, startBoundedLayout } from "../layout/bounded";
 import { startLayout, type LayoutCallbacks, type LayoutHandle } from "../layout/client";
+import { batchIntervalMs } from "../layout/protocol";
 import { withSemanticSprings } from "../layout/semantic";
 import { buildGraphModel, type GraphModel } from "../model";
 import type { GraphInput } from "../types";
@@ -270,7 +271,9 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
       },
       onError: (message) => { if (!controller.signal.aborted) store.setLayout({ kind: "error", message }); },
     };
-    const start = boundedModel ? startBoundedLayout(initial, callbacks) : startLayout({
+    // A restart from a filter change keeps a paused layout paused.
+    const keepPaused = Boolean(boundedModel) && store.getState().layout.kind === "paused";
+    const start = boundedModel ? startBoundedLayout(initial, callbacks, undefined, batchIntervalMs(model.edges.length)) : startLayout({
       ...callbacks,
       moduleUrl: moduleUrl ?? "",
       workerAllowed: moduleUrl ? env.workerAllowed : false,
@@ -299,6 +302,7 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
       });
       if (drift.length) handle.fix(drift);
       store.setLayout({ kind: "running", iterations: 0 });
+      if (keepPaused) handle.pause();
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return;
       const detail = error instanceof Error ? error.message : String(error);

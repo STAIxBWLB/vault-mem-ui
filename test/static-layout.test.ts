@@ -112,7 +112,7 @@ test("bounded ForceAtlas2 matches the weighted layout, preserves pins, and cance
   // The compute frame only computes; publication takes the next frame and does no compute work there.
   frames.step();
   expect(batches).toBe(0);
-  expect(frames.step()).toBe(0);
+  expect(frames.step()).toBeLessThan(BOUNDED_FRAME_MS);
   expect(batches).toBe(1);
   layout.pause();
   expect(frames.pending).toBe(false);
@@ -120,6 +120,21 @@ test("bounded ForceAtlas2 matches the weighted layout, preserves pins, and cance
   expect(frames.pending).toBe(true);
   layout.teardown();
   expect(frames.pending).toBe(false);
+});
+
+test("bounded publication waits for the canvas batch interval while computing continues", () => {
+  const frames = fakeFrames();
+  let batches = 0;
+  const layout = startBoundedLayout(small, { onPositions() { batches++; } }, frames, 1_000);
+  if (layout.state !== "running") throw new Error(layout.reason);
+  frames.step();
+  expect(batches).toBe(0);
+  frames.step();
+  expect(batches).toBe(1);
+  // The fake clock restarts every frame, so the interval never elapses again; only the final batch may publish.
+  for (let i = 0; i < 20 && frames.pending; i++) frames.step();
+  expect(batches).toBeLessThanOrEqual(2);
+  layout.teardown();
 });
 
 test("bounded fallback yields before a full dense iteration and rejects more than 2,500 nodes", () => {

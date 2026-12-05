@@ -20,7 +20,7 @@ export function startBoundedLayout(graph: LayoutGraph, callbacks: LayoutCallback
   request: (callback) => requestAnimationFrame(callback),
   cancel: (id) => cancelAnimationFrame(id),
   now: () => performance.now(),
-}): LayoutHandle | CachedOnly {
+}, publishIntervalMs = 0): LayoutHandle | CachedOnly {
   const count = graph.nodeCount;
   if (count > BOUNDED_NODE_LIMIT) return { state: "cached-only", reason: BOUNDED_FILTER_HINT };
   if (!count) return { state: "cached-only", reason: "No visible notes to lay out." };
@@ -110,12 +110,15 @@ export function startBoundedLayout(graph: LayoutGraph, callbacks: LayoutCallback
   let pending = iterate();
   const schedule = () => { frame ??= frames.request(tick); };
   let unpublished = false;
+  let lastPublish = -Infinity;
   function tick(): void {
     frame = undefined;
     if (state !== "running" && state !== "done") return;
-    // Publishing (canvas write-back and status) gets its own frame, outside the compute budget below.
-    if (unpublished) {
+    // Publishing (canvas write-back and status) gets its own frame, outside the compute budget below, and no more
+    // often than the worker path publishes for the same canvas: each batch makes Sigma re-process the whole graph.
+    if (unpublished && (state === "done" || frames.now() - lastPublish >= publishIntervalMs)) {
       unpublished = false;
+      lastPublish = frames.now();
       callbacks.onPositions(positions.slice(), iterations);
       if (state === "done") callbacks.onState?.("done");
       else schedule();
