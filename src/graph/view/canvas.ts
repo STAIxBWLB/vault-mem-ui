@@ -124,7 +124,8 @@ export function mountGraphCanvas(
   let pathNodes = new Set<string>(state.path ?? []);
   let pathEdges = pathEdgeKeys(state.path);
   let neighbours = new Set<string>();
-  let marks: ReadonlyMap<string, { badge: string }> | undefined;
+  /** Badges currently drawn, by node id: the baseline for the next setMarks. */
+  const badges = new Map<string, string>();
 
 
   const sigma = deps.createSigma(graph, container, {
@@ -250,13 +251,13 @@ export function mountGraphCanvas(
       }, { attributes: ["x", "y"] });
     },
     setMarks(next) {
-      for (const id of new Set([...(marks?.keys() ?? []), ...(next?.keys() ?? [])])) {
-        const badge = next?.get(id)?.badge;
+      for (const id of new Set([...badges.keys(), ...(next?.keys() ?? [])])) {
+        const badge = next?.get(id)?.badge || undefined;
         const node = nodeById.get(id);
-        if (badge === marks?.get(id)?.badge || !node || !graph.hasNode(id)) continue;
+        if (badge === badges.get(id) || !node || !graph.hasNode(id)) continue;
         graph.mergeNodeAttributes(id, { label: badge ? `${badge} ${node.label}` : node.label });
+        if (badge) badges.set(id, badge); else badges.delete(id);
       }
-      marks = next;
     },
     focusNode(id) {
       const d = sigma.getNodeDisplayData(id);

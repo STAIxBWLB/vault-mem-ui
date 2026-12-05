@@ -207,6 +207,39 @@ test("host hooks focus notes, report selection, mark labels and add inspector ac
   ]);
 });
 
+test("host hooks survive a rebuilt graph: no focus replay, cleared selection reported, in-place mark edits applied", async () => {
+  const fake = fakeCanvas();
+  configureGraph({ moduleUrl: "x", canvasDeps: async () => fake.deps, createWorker: () => new FakeWorker() as unknown as Worker });
+  const selections: (GraphNoteTarget | null)[] = [];
+  const marks = new Map([["a", { badge: "★", label: "Favorite" }]]);
+  const hooks: GraphHostHooks = { focus: { target: { id: "a", path: "notes/a.md" }, key: 1 }, marks, onSelectionChange: (target) => selections.push(target) };
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  const render = (reply: Record<string, unknown>) => act(async () => root!.render(<GraphPanel reply={reply} params={{}} navigate={() => {}} beginWrite={() => {}} callbacks={hooks} />));
+  const title = () => container.querySelector(".vmem-graph-inspector-title")?.textContent ?? null;
+  await render({ graph, graphStats: { vault: "example" } });
+  await flush();
+  expect(title()).toBe("★Favorite: Alpha");
+  await act(async () => fake.handlers.get("clickNode")!({ node: "b" }));
+  // In-place edit of the same Map: the canvas follows the badges it actually shows.
+  marks.delete("a");
+  marks.set("b", { badge: "★", label: "Favorite" });
+  await render({ graph, graphStats: { vault: "example" } });
+  expect(fake.attrs.get("a")!.label).toBe("Alpha");
+  expect(fake.attrs.get("b")!.label).toBe("★ Beta");
+  // A changed graph rebuilds the canvas: key 1 was consumed, so A is not focused again, and the lost selection is
+  // reported as cleared.
+  const changed = { ...graph, nodes: [...graph.nodes, { id: "d", label: "Delta", relPath: "notes/d.md" }] };
+  await render({ graph: changed, graphStats: { vault: "example" } });
+  await flush();
+  expect(title()).toBeNull();
+  // An empty graph after a selection also reports the clear.
+  await act(async () => fake.handlers.get("clickNode")!({ node: "d" }));
+  await render({ graph: { nodes: [], edges: [] }, graphStats: { vault: "example" } });
+  expect(selections.map((target) => target?.id ?? null)).toEqual(["a", "b", null, "d", null]);
+});
+
 test("host focus reveals a note hidden by search before selecting it", async () => {
   const fake = fakeCanvas();
   configureGraph({ moduleUrl: "x", canvasDeps: async () => fake.deps, createWorker: () => new FakeWorker() as unknown as Worker });

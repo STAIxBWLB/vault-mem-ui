@@ -111,6 +111,15 @@ export function GraphPanel({ reply, params, navigate, theme, beginWrite, graphSn
   if (content !== seen.content) setSeen({ content, generation: seen.generation + 1 });
   const generation = content !== seen.content ? seen.generation + 1 : seen.generation;
   const model = useMemo(() => (parsed ? buildGraphModel(parsed) : null), [generation]); // keyed on content, not identity
+  // Host hook bookkeeping lives above the generation-keyed canvas: a rebuilt canvas neither replays a consumed focus
+  // request nor forgets a selection the host was told about.
+  const hostSession = useRef<HostSession>({ focusKey: undefined, selection: null });
+  const showsCanvas = typeof reply.error !== "string" && Boolean(model?.nodes.length);
+  useEffect(() => {
+    if (showsCanvas || hostSession.current.selection === null) return;
+    hostSession.current.selection = null;
+    callbacks?.onSelectionChange?.(null);
+  });
   if (typeof reply.error === "string") return <><Notice tone="err">{reply.error}</Notice>{/restart from the first page/i.test(reply.error) && <button type="button" className="vmem-button" onClick={() => navigate("graph", vaultParam(params))}>First page</button>}</>;
   if (!model) {
     const reason = typeof reply.unavailable === "string" ? reply.unavailable : "this vmem provider does not send a graph snapshot yet (vault-mem #266); update @staix/vault-mem, then reload this panel";
@@ -118,10 +127,12 @@ export function GraphPanel({ reply, params, navigate, theme, beginWrite, graphSn
   }
   if (model.nodes.length === 0) return <Empty title="No notes to graph" hint="Add notes or links to the vault, then reload this panel." />;
   const stats = reply.graphStats as { revision?: string; vault?: string; placeholdersOmitted?: number } | undefined;
-  return <>{Number(stats?.placeholdersOmitted) > 0 && <Notice tone="warn">Some unresolved links were omitted by the provider because the graph reached its size limit.</Notice>}<GraphCanvasView key={generation} hostWorker={hostWorker} allowBoundedLayout={allowBoundedLayout} callbacks={callbacks} layoutWorkerUrl={layoutWorkerUrl} model={model} params={params} navigate={navigate} beginWrite={beginWrite} graphSnapshot={graphSnapshot} enrichment={reply.enrichment !== undefined} vault={stats?.vault} revision={stats?.revision} canLink={declaredActions(reply).includes("link")} themeKey={theme ? theme.mode + JSON.stringify(theme.tokens ?? {}) : ""} /></>;
+  return <>{Number(stats?.placeholdersOmitted) > 0 && <Notice tone="warn">Some unresolved links were omitted by the provider because the graph reached its size limit.</Notice>}<GraphCanvasView key={generation} hostSession={hostSession} hostWorker={hostWorker} allowBoundedLayout={allowBoundedLayout} callbacks={callbacks} layoutWorkerUrl={layoutWorkerUrl} model={model} params={params} navigate={navigate} beginWrite={beginWrite} graphSnapshot={graphSnapshot} enrichment={reply.enrichment !== undefined} vault={stats?.vault} revision={stats?.revision} canLink={declaredActions(reply).includes("link")} themeKey={theme ? theme.mode + JSON.stringify(theme.tokens ?? {}) : ""} /></>;
 }
 
-function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, enrichment, vault, revision, canLink, themeKey, callbacks, layoutWorkerUrl, hostWorker, allowBoundedLayout }: GraphIntegration & Pick<ViewProps, "hostWorker" | "allowBoundedLayout"> & { model: GraphModel; params: Record<string, string>; navigate: ViewProps["navigate"]; beginWrite: ViewProps["beginWrite"]; graphSnapshot: ViewProps["graphSnapshot"]; enrichment: boolean; vault?: string; revision?: string; canLink: boolean; themeKey: string }) {
+interface HostSession { focusKey: string | number | undefined; selection: string | null }
+
+function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, enrichment, vault, revision, canLink, themeKey, callbacks, layoutWorkerUrl, hostWorker, allowBoundedLayout, hostSession }: GraphIntegration & Pick<ViewProps, "hostWorker" | "allowBoundedLayout"> & { hostSession: { current: HostSession }; model: GraphModel; params: Record<string, string>; navigate: ViewProps["navigate"]; beginWrite: ViewProps["beginWrite"]; graphSnapshot: ViewProps["graphSnapshot"]; enrichment: boolean; vault?: string; revision?: string; canLink: boolean; themeKey: string }) {
   const layoutSave = useRef(callbacks?.onLayoutSave);
   useEffect(() => { layoutSave.current = callbacks?.onLayoutSave; }, [callbacks?.onLayoutSave]);
   const hostLayout = callbacks?.initialLayout !== undefined || callbacks?.onLayoutSave !== undefined;
@@ -321,12 +332,14 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
   }, [model, store, canvasReady, semanticEdges, moduleUrl, hostWorker, allowBoundedLayout, boundedModel]);
 
   useEffect(() => { canvasRef.current?.update(state); }, [state]);
-  useEffect(() => { if (canvasReady) canvasRef.current?.setMarks(callbacks?.marks); }, [callbacks?.marks, canvasReady]);
+  // Every render: a host may edit its Map in place, and the canvas compares against the badges it actually shows.
+  useEffect(() => { if (canvasReady) canvasRef.current?.setMarks(callbacks?.marks); });
 
   // Host focus: a new key selects the note, reveals it if a filter or view hides it, centres it and opens its inspector.
   const focusRequest = callbacks?.focus ?? null;
   useEffect(() => {
-    if (!focusRequest || !canvasReady) return;
+    if (!focusRequest || !canvasReady || hostSession.current.focusKey === focusRequest.key) return;
+    hostSession.current.focusKey = focusRequest.key;
     const { target } = focusRequest;
     if (target.vault && (vault ?? params.vault) && target.vault !== (vault ?? params.vault)) return;
     const node = model.nodes.find((item) => item.id === target.id) ?? (target.path ? model.nodes.find((item) => item.relPath === target.path) : undefined);
@@ -338,11 +351,10 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
     // Only a new key is a new request; the target object may be rebuilt on every host render.
   }, [focusRequest?.key, canvasReady]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Selection reports: every change after mount, host focus included, and null when cleared.
-  const reportedSelection = useRef<string | null>(state.selectedId);
+  // Selection reports: every change, host focus included, and null when cleared or when a rebuilt graph drops it.
   useEffect(() => {
-    if (state.selectedId === reportedSelection.current) return;
-    reportedSelection.current = state.selectedId;
+    if (state.selectedId === hostSession.current.selection) return;
+    hostSession.current.selection = state.selectedId;
     const node = state.selectedId ? model.nodes.find((item) => item.id === state.selectedId) : undefined;
     callbacks?.onSelectionChange?.(node ? noteTarget(node) : null);
   }, [state.selectedId]); // eslint-disable-line react-hooks/exhaustive-deps
