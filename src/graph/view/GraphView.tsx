@@ -200,6 +200,8 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
   }, [enrichment, vault, graphSnapshot, selected?.relPath]);
 
   const pendingCenter = useRef<{ id: string; armed: boolean } | null>(null);
+  /** A host focus's selection: it shows the inspector, so the column must not scroll back to a focused control. */
+  const hostSelected = useRef<string | null>(null);
   useEffect(() => {
     setCanvasReady(false);
     setCanvasError(null);
@@ -348,7 +350,7 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
   // Host focus: a new key selects the note, reveals it if a filter or view hides it, centres it and opens its inspector.
   const focusRequest = callbacks?.focus ?? null;
   useEffect(() => {
-    if (!focusRequest || hostSession.current.focusKey === focusRequest.key) return;
+    if (!focusRequest || Object.is(hostSession.current.focusKey, focusRequest.key)) return;
     hostSession.current.focusKey = focusRequest.key;
     const { target } = focusRequest;
     // A vault-qualified request needs a known, matching vault; an unknown shown vault cannot be verified.
@@ -356,6 +358,7 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
     const node = model.nodes.find((item) => item.id === target.id) ?? (target.path ? model.nodes.find((item) => item.relPath === target.path) : undefined);
     if (!node) return;
     if (!store.getState().derived.visibleNodeIds.has(node.id)) { store.setMode("global"); store.setProfile({ ...OPEN_PROFILE }); store.setSearch(""); }
+    if (store.getState().selectedId !== node.id) hostSelected.current = node.id;
     store.select(node.id);
     revealInspector(sidebarRef.current);
     // Selection and the inspector work without the canvas; only centring waits for it. The live handle decides:
@@ -381,6 +384,7 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
   // the inspector above it grows. Only the column's own scroll moves, never the host page; stacked below the canvas
   // the column does not scroll and nothing moves.
   useEffect(() => {
+    if (state.selectedId && state.selectedId === hostSelected.current) { hostSelected.current = null; return; }
     const column = sidebarRef.current;
     const focused = document.activeElement;
     if (!state.selectedId || !column || !(focused instanceof HTMLElement) || !column.contains(focused) || !columnScrolls(column)) return;
