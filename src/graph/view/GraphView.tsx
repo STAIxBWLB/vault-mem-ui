@@ -199,7 +199,7 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
     return () => { active = false; };
   }, [enrichment, vault, graphSnapshot, selected?.relPath]);
 
-  const pendingCenter = useRef<string | null>(null);
+  const pendingCenter = useRef<{ id: string; armed: boolean } | null>(null);
   useEffect(() => {
     setCanvasReady(false);
     setCanvasError(null);
@@ -216,7 +216,7 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
       // A host focus that arrived while no canvas existed centres now, unless the selection has moved on since.
       const pending = pendingCenter.current;
       pendingCenter.current = null;
-      if (pending && store.getState().selectedId === pending) canvasRef.current.focusNode(pending);
+      if (pending && store.getState().selectedId === pending.id) canvasRef.current.focusNode(pending.id);
       setCanvasReady(true);
     }).catch((error: unknown) => {
       if (cancelled) return;
@@ -361,12 +361,17 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
     // Selection and the inspector work without the canvas; only centring waits for it. The live handle decides:
     // a canvas torn down in this same commit is already null here, while canvasReady still reads true.
     if (canvasRef.current) canvasRef.current.focusNode(node.id);
-    else pendingCenter.current = node.id;
+    else pendingCenter.current = { id: node.id, armed: false };
     // Only a new key is a new request; the target object may be rebuilt on every host render.
   }, [focusRequest?.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Selection reports: every change, host focus included, and null when cleared or when a rebuilt graph drops it.
   useEffect(() => {
+    // Once its note is selected, any selection away from a deferred host focus supersedes it, even if the person later
+    // returns to that note. (This effect can run before the focus's own select lands, hence the arming step.)
+    const pending = pendingCenter.current;
+    if (pending && state.selectedId === pending.id) pending.armed = true;
+    else if (pending?.armed) pendingCenter.current = null;
     if (state.selectedId === hostSession.current.selection) return;
     hostSession.current.selection = state.selectedId;
     const node = state.selectedId ? model.nodes.find((item) => item.id === state.selectedId) : undefined;

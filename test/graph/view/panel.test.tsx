@@ -280,6 +280,14 @@ test("host focus centres after a same-render canvas rebuild, and a superseded de
   expect(container.querySelector(".vmem-graph-inspector-title")?.textContent).toBe("Alpha");
   const canvas = container.querySelector(".vmem-graph-canvas")!;
   await act(async () => canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  // Returning to A through search is the person's own selection, not the superseded host request.
+  const input = container.querySelector<HTMLInputElement>("#vmem-graph-search")!;
+  const propsKey = Object.keys(input).find((key) => key.startsWith("__reactProps$"))!;
+  const props = (input as unknown as Record<string, { onChange(event: { currentTarget: HTMLInputElement }): void }>)[propsKey]!;
+  await act(async () => { input.value = "alpha"; props.onChange({ currentTarget: input }); });
+  const result = [...container.querySelectorAll("button")].find((button) => button.textContent === "Alpha")!;
+  await act(async () => result.click());
+  expect(container.querySelector(".vmem-graph-inspector-title")?.textContent).toBe("Alpha");
   await act(async () => { release(); await gate; });
   await flush();
   expect(fake.cameraMoves.length).toBe(0);
