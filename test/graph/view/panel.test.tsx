@@ -149,6 +149,25 @@ test("the graph subpath loads the requested vault and delegates note opening and
   expect(saved).toEqual([{ positions: { a: [12, 34] }, pinnedIds: [] }]);
 });
 
+test("the graph surface marks a saved theme that differs from the host's mode, so built-in colours apply", async () => {
+  const fake = fakeCanvas();
+  configureGraph({ moduleUrl: "x", canvasDeps: async () => fake.deps, createWorker: () => new FakeWorker() as unknown as Worker });
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  localStorage.setItem("vmem-ui:prefs", JSON.stringify({ theme: "dark" }));
+  try {
+    const host: Host = { mount: container, theme: () => ({ mode: "light", tokens: { accent: "#123456" } }), async snapshot() { return { graph }; }, async action() { return {}; } };
+    await act(async () => root!.render(<VaultGraphSurface host={host} />));
+    await flush();
+    const surface = container.querySelector(".vmem")!;
+    expect(surface.getAttribute("data-theme")).toBe("dark");
+    expect(surface.getAttribute("data-theme-forced")).toBe("dark");
+  } finally {
+    localStorage.removeItem("vmem-ui:prefs");
+  }
+});
+
 test("host hooks focus notes, report selection, mark labels and add inspector actions", async () => {
   const fake = fakeCanvas();
   configureGraph({ moduleUrl: "x", canvasDeps: async () => fake.deps, createWorker: () => new FakeWorker() as unknown as Worker });

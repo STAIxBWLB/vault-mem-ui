@@ -32,7 +32,7 @@ function GraphSession({ host, vault, layoutWorkerUrl, hostSession, ...callbacks 
   });
 
   return (
-    <div className="vmem" data-theme={state.theme.mode}>
+    <div className="vmem" data-theme={state.theme.mode} data-theme-forced={state.theme.forced ? state.theme.mode : undefined}>
       <main className="vmem-main">
         {state.error && <Notice tone="err">{state.error}</Notice>}
         {state.phase === "loading" && <p className="vmem-sub">Loading Graph…</p>}
