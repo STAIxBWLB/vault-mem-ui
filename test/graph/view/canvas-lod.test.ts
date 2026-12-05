@@ -16,7 +16,7 @@ function harness(input: GraphInput) {
   const graph: GraphLike = {
     addNode: () => undefined,
     addEdgeWithKey: (k, _s, _t, a) => { edges.push([k, a]); },
-    getNodeAttribute: () => undefined, hasNode: () => true,
+    getNodeAttribute: () => undefined, mergeNodeAttributes: () => undefined, hasNode: () => true,
     updateEachNodeAttributes: () => undefined, updateEachEdgeAttributes: () => undefined,
   };
   const sigma: SigmaLike = {

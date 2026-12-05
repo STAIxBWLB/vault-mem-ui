@@ -1,7 +1,7 @@
 import type { SemanticEdge } from "../view/graph-snapshot";
 import type { LayoutGraph } from "./protocol";
 
-/** Add weighted springs only to the worker input, leaving the visible graph and export untouched. */
+/** Add weighted springs only to the layout input, leaving the visible graph and export untouched. */
 export function withSemanticSprings(graph: LayoutGraph, semantic: readonly SemanticEdge[]): LayoutGraph {
   if (!semantic.length) return graph;
   const count = graph.sources.length, size = count + semantic.length;

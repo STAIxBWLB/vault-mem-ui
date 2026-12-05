@@ -12,6 +12,7 @@ import type { CanvasDeps, GraphLike, SigmaLike } from "../../../src/graph/view/c
 import { GraphPanel, configureGraph } from "../../../src/graph/view/GraphView.tsx";
 import { VaultGraphSurface, type GraphClientLayout, type GraphNoteTarget } from "../../../src/graph/client-entry.ts";
 import type { ActionInput, SnapshotReply } from "../../../src/client/host.ts";
+import type { ViewProps } from "../../../src/client/views/common.ts";
 import type { FromWorker, ToWorker } from "../../../src/graph/layout/protocol";
 
 let root: Root | null = null;
@@ -49,6 +50,7 @@ function fakeCanvas(): Fake {
     addNode: (id, a) => fake.attrs.set(id, { ...a }),
     addEdgeWithKey: (key, _s, _t, a) => fake.edgeAttrs.set(key, { ...a }),
     getNodeAttribute: (id, k) => fake.attrs.get(id)?.[k],
+    mergeNodeAttributes: (id, a) => fake.attrs.set(id, { ...fake.attrs.get(id), ...a }),
     updateEachNodeAttributes: (fn) => { for (const [id, a] of fake.attrs) fake.attrs.set(id, fn(id, a)); },
     updateEachEdgeAttributes: (fn) => {
       for (const [key, a] of fake.edgeAttrs) {
@@ -98,12 +100,12 @@ const graph = {
   ],
 };
 
-async function mount(reply: Record<string, unknown>, navigate: (p: string, q?: Record<string, string>) => void = () => {}, theme?: { mode: "light" | "dark" }, options: { beginWrite?(input: ActionInput): void; params?: Record<string, string>; graphSnapshot?(input: Record<string, unknown>): Promise<SnapshotReply> } = {}) {
+async function mount(reply: Record<string, unknown>, navigate: (p: string, q?: Record<string, string>) => void = () => {}, theme?: { mode: "light" | "dark" }, options: { beginWrite?(input: ActionInput): void; params?: Record<string, string>; graphSnapshot?(input: Record<string, unknown>): Promise<SnapshotReply> } & Pick<ViewProps, "hostWorker" | "allowBoundedLayout"> = {}) {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
   await act(async () => {
-    root!.render(<GraphPanel reply={reply} params={options.params ?? {}} navigate={navigate} beginWrite={options.beginWrite ?? (() => {})} graphSnapshot={options.graphSnapshot} theme={theme} />);
+    root!.render(<GraphPanel reply={reply} params={options.params ?? {}} navigate={navigate} beginWrite={options.beginWrite ?? (() => {})} graphSnapshot={options.graphSnapshot} hostWorker={options.hostWorker} allowBoundedLayout={options.allowBoundedLayout} theme={theme} />);
   });
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 }
@@ -866,4 +868,75 @@ describe("link authoring", () => {
     expect(inspector().textContent).toContain("Showing the first 200 of 250 notes by label; search or filter to narrow.");
     expect(container.querySelectorAll("#vmem-graph-link-target option")).toHaveLength(201);
   });
+});
+
+test("a bounded layout with hidden links stays out of the position cache", async () => {
+  const fake = fakeCanvas();
+  const writes: string[] = [];
+  const storage = { getItem: () => null, setItem: (key: string) => { writes.push(key); } };
+  configureGraph({ canvasDeps: async () => fake.deps, storage });
+  const frames = () => act(async () => { for (let i = 0; i < 5; i++) await new Promise((done) => requestAnimationFrame(() => done(undefined))); });
+  await mount({ graph: { ...graph, edges: [graph.edges[0]!, { ...graph.edges[1]!, inferred: true }] }, graphStats: { vault: "demo", revision: "r1" } }, undefined, undefined, {
+    allowBoundedLayout: true,
+    async hostWorker() { throw new Error("shim refused"); },
+  });
+  await flush();
+  expect(container.textContent).toContain("Layout: bounded");
+  await frames();
+  // The full layout may already have saved; the layout without the inferred link settles and unmounts without saving.
+  const before = writes.length;
+  const toggle = [...container.querySelectorAll("label")].find((label) => label.textContent?.includes("Show inferred links"))!.querySelector("input")!;
+  await act(async () => toggle.click());
+  expect(container.textContent).toContain("1 links");
+  await frames();
+  act(() => root!.unmount());
+  root = null;
+  expect(writes.length).toBe(before);
+});
+
+test("a refused console worker keeps semantic layout available after filtering below the visible node cap", async () => {
+  const fake = fakeCanvas();
+  const writes: string[] = [];
+  const storage = { getItem: () => null, setItem: (key: string) => { writes.push(key); } };
+  configureGraph({ canvasDeps: async () => fake.deps, storage });
+  const largeGraph = {
+    nodes: [...graph.nodes, ...Array.from({ length: 2_500 }, (_, i) => ({ id: `extra-${i}`, label: `Extra ${i}`, relPath: `notes/extra-${i}.md` }))],
+    edges: graph.edges,
+  };
+  let probes = 0;
+  let semanticRequests = 0;
+  await mount({ graph: largeGraph, graphStats: { vault: "demo", revision: "r1" }, enrichment: {} }, undefined, undefined, {
+    allowBoundedLayout: true,
+    async hostWorker() { probes++; throw new Error("shim refused"); },
+    async graphSnapshot(input) {
+      if (!input.semantic) return { similar: [] };
+      semanticRequests++;
+      return { schema: 1, kind: "semantic", vault: "demo", revision: "r1", offset: 0, count: 0, next: null, semantic: { source: [], target: [], score: [] } };
+    },
+  });
+  const semantic = () => [...container.querySelectorAll("button")].find((button) => button.textContent === "Semantic layout")!;
+  expect(container.textContent).toContain("Layout: cached");
+  expect(container.textContent).toContain("Filter the graph to 2,500 visible notes or fewer");
+  expect(semantic().disabled).toBe(true);
+
+  await act(async () => fake.handlers.get("clickNode")!({ node: "a" }));
+  const local = [...container.querySelectorAll("button")].find((button) => button.textContent === "Local view")!;
+  await act(async () => local.click());
+  await flush();
+  expect(container.textContent).toContain("Layout: bounded");
+  expect(semantic().disabled).toBe(false);
+  await act(async () => semantic().click());
+  expect(semanticRequests).toBe(1);
+  expect(semantic().getAttribute("aria-pressed")).toBe("true");
+  expect(probes).toBe(1);
+
+  // Back above the cap: the subset layout stays out of the plain cache, and semantic layout can still be switched off.
+  const global = [...container.querySelectorAll("button")].find((button) => button.textContent === "Global view")!;
+  await act(async () => global.click());
+  await flush();
+  expect(semantic().disabled).toBe(false);
+  await act(async () => semantic().click());
+  expect(semantic().getAttribute("aria-pressed")).toBe("false");
+  expect(semantic().disabled).toBe(true);
+  expect(writes).toEqual([]);
 });

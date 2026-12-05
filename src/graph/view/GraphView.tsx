@@ -12,7 +12,9 @@ import type { GraphPositions } from "../export.ts";
 import type { SnapshotReply } from "../../client/host.ts";
 import { vaultParam, type ViewProps } from "../../client/views/common.ts";
 import { linkAction } from "../../client/write.ts";
-import { startLayout, type LayoutHandle } from "../layout/client";
+import { BOUNDED_FILTER_HINT, BOUNDED_NODE_LIMIT, startBoundedLayout } from "../layout/bounded";
+import { startLayout, type LayoutCallbacks, type LayoutHandle } from "../layout/client";
+import { batchIntervalMs } from "../layout/protocol";
 import { withSemanticSprings } from "../layout/semantic";
 import { buildGraphModel, type GraphModel } from "../model";
 import type { GraphInput } from "../types";
@@ -98,7 +100,7 @@ interface GraphIntegration {
   layoutWorkerUrl?: string | URL;
 }
 
-export function GraphPanel({ reply, params, navigate, theme, beginWrite, graphSnapshot, callbacks, layoutWorkerUrl }: ViewProps & GraphIntegration) {
+export function GraphPanel({ reply, params, navigate, theme, beginWrite, graphSnapshot, hostWorker, allowBoundedLayout, callbacks, layoutWorkerUrl }: ViewProps & GraphIntegration) {
   // Every poll or push hands over a new reply object; only a changed graph may rebuild the view (and its worker).
   // Content is compared exactly (no hash, so no collisions); the generation counter is the React key.
   const parsed = useMemo(() => readGraphInput(reply.graph), [reply.graph]);
@@ -116,10 +118,10 @@ export function GraphPanel({ reply, params, navigate, theme, beginWrite, graphSn
   }
   if (model.nodes.length === 0) return <Empty title="No notes to graph" hint="Add notes or links to the vault, then reload this panel." />;
   const stats = reply.graphStats as { revision?: string; vault?: string; placeholdersOmitted?: number } | undefined;
-  return <>{Number(stats?.placeholdersOmitted) > 0 && <Notice tone="warn">Some unresolved links were omitted by the provider because the graph reached its size limit.</Notice>}<GraphCanvasView key={generation} callbacks={callbacks} layoutWorkerUrl={layoutWorkerUrl} model={model} params={params} navigate={navigate} beginWrite={beginWrite} graphSnapshot={graphSnapshot} enrichment={reply.enrichment !== undefined} vault={stats?.vault} revision={stats?.revision} canLink={declaredActions(reply).includes("link")} themeKey={theme ? theme.mode + JSON.stringify(theme.tokens ?? {}) : ""} /></>;
+  return <>{Number(stats?.placeholdersOmitted) > 0 && <Notice tone="warn">Some unresolved links were omitted by the provider because the graph reached its size limit.</Notice>}<GraphCanvasView key={generation} hostWorker={hostWorker} allowBoundedLayout={allowBoundedLayout} callbacks={callbacks} layoutWorkerUrl={layoutWorkerUrl} model={model} params={params} navigate={navigate} beginWrite={beginWrite} graphSnapshot={graphSnapshot} enrichment={reply.enrichment !== undefined} vault={stats?.vault} revision={stats?.revision} canLink={declaredActions(reply).includes("link")} themeKey={theme ? theme.mode + JSON.stringify(theme.tokens ?? {}) : ""} /></>;
 }
 
-function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, enrichment, vault, revision, canLink, themeKey, callbacks, layoutWorkerUrl }: GraphIntegration & { model: GraphModel; params: Record<string, string>; navigate: ViewProps["navigate"]; beginWrite: ViewProps["beginWrite"]; graphSnapshot: ViewProps["graphSnapshot"]; enrichment: boolean; vault?: string; revision?: string; canLink: boolean; themeKey: string }) {
+function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, enrichment, vault, revision, canLink, themeKey, callbacks, layoutWorkerUrl, hostWorker, allowBoundedLayout }: GraphIntegration & Pick<ViewProps, "hostWorker" | "allowBoundedLayout"> & { model: GraphModel; params: Record<string, string>; navigate: ViewProps["navigate"]; beginWrite: ViewProps["beginWrite"]; graphSnapshot: ViewProps["graphSnapshot"]; enrichment: boolean; vault?: string; revision?: string; canLink: boolean; themeKey: string }) {
   const layoutSave = useRef(callbacks?.onLayoutSave);
   useEffect(() => { layoutSave.current = callbacks?.onLayoutSave; }, [callbacks?.onLayoutSave]);
   const hostLayout = callbacks?.initialLayout !== undefined || callbacks?.onLayoutSave !== undefined;
@@ -135,10 +137,13 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
   const hostRef = useRef<HTMLDivElement | null>(null);
   const sidebarRef = useRef<HTMLElement | null>(null);
   const canvasRef = useRef<GraphCanvasHandle | null>(null);
-  const layoutRef = useRef<LayoutHandle | null>(null);
+  const layoutRef = useRef<{ handle: LayoutHandle; model: GraphModel } | null>(null);
+  const pausedByPerson = useRef(false);
   const [canvasError, setCanvasError] = useState<string | null>(null);
   const [canvasReady, setCanvasReady] = useState(false);
-  const [layoutAvailable, setLayoutAvailable] = useState(false);
+  const [layoutMode, setLayoutMode] = useState<"worker" | "cached" | "bounded">();
+  const [workerRefused, setWorkerRefused] = useState(false);
+  const boundedModel = allowBoundedLayout && workerRefused ? state.derived.visibleModel : undefined;
   const [semanticOn, setSemanticOn] = useState(false);
   const [semanticEdges, setSemanticEdges] = useState<SemanticEdge[] | null>(null);
   const [semanticError, setSemanticError] = useState<string | null>(null);
@@ -202,61 +207,118 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
 
   useEffect(() => {
     if (!canvasReady || !canvasRef.current) return;
-    let cancelled = false;
+    if (boundedModel && (!boundedModel.nodes.length || boundedModel.nodes.length > BOUNDED_NODE_LIMIT)) {
+      setLayoutMode("cached");
+      store.setLayout({ kind: "cached-only", reason: boundedModel.nodes.length ? BOUNDED_FILTER_HINT : "No visible notes to lay out." });
+      return;
+    }
+    const controller = new AbortController();
     let lastSave = 0;
     let latest: Float32Array | null = null;
-    // Semantic positions never enter the plain cache; pin writes retain its last plain positions.
-    const save = () => { if (latest && !semanticEdges) { store.savePositions(latest); lastSave = Date.now(); } };
-    const initial = withSemanticSprings(store.layoutGraph((id, index) => canvasRef.current?.positionOf(id) ?? hashPosition(id, index)), semanticEdges ?? []);
-    // A restart begins at the currently displayed coordinates, even when a plain cache exists.
-    model.nodes.forEach((node, index) => {
-      const live = canvasRef.current?.positionOf(node.id);
-      if (live) { initial.positions[index * 2] = live[0]; initial.positions[index * 2 + 1] = live[1]; }
-    });
-    const initialFixed = initial.fixed ?? new Uint8Array(model.nodes.length);
-    void startLayout({
-      moduleUrl: moduleUrl ?? "",
-      workerAllowed: moduleUrl ? env.workerAllowed : false,
-      createWorker: env.createWorker,
-      graph: initial,
+    let activeHandle: LayoutHandle | null = null;
+    const layoutModel = boundedModel ?? model;
+    const fullIndex = boundedModel ? new Map(model.nodes.map(({ id }, index) => [id, index])) : undefined;
+    const projection = fullIndex ? layoutModel.nodes.map(({ id }) => fullIndex.get(id)!) : undefined;
+    const visibleIndex = projection ? new Map(projection.map((index, visible) => [index, visible])) : undefined;
+    const livePosition = (id: string, index: number) => canvasRef.current?.positionOf(id) ?? hashPosition(id, index);
+    const springs = visibleIndex && semanticEdges ? semanticEdges.flatMap(({ source, target, score }) => {
+      const from = visibleIndex.get(source);
+      const to = visibleIndex.get(target);
+      return from === undefined || to === undefined ? [] : [{ source: from, target: to, score }];
+    }) : semanticEdges ?? [];
+    const initial = withSemanticSprings(store.layoutGraph(livePosition, layoutModel), springs);
+    // A restart begins at the displayed coordinates, even when a plain cache exists.
+    layoutModel.nodes.forEach(({ id }, index) => initial.positions.set(livePosition(id, index), index * 2));
+
+    // Only a layout of every note and link enters the plain cache; a filtered one lacks notes or springs.
+    const saveable = !semanticEdges && layoutModel.nodes.length === model.nodes.length && layoutModel.edges.length === model.edges.length;
+    // A savable bounded layout is expanded to model order for the cache; any other subset is applied node by node, so
+    // publishing a filtered batch costs what the visible cap allows rather than the whole graph.
+    const expanded = projection && saveable ? new Float32Array(model.nodes.length * 2) : undefined;
+    if (expanded) model.nodes.forEach(({ id }, index) => expanded.set(livePosition(id, index), index * 2));
+    const subsetIds = projection && !saveable ? layoutModel.nodes.map(({ id }) => id) : undefined;
+    const save = () => {
+      if (latest && saveable) {
+        store.savePositions(latest);
+        latest = null;
+        lastSave = Date.now();
+      }
+    };
+    const callbacks: LayoutCallbacks = {
       onPositions(positions, iterations) {
-        if (cancelled) return;
-        canvasRef.current?.applyPositions(positions);
-        latest = positions;
-        if (Date.now() - lastSave > 2_000) save();
+        if (controller.signal.aborted) return;
+        if (expanded && projection) {
+          projection.forEach((index, visible) => {
+            expanded[index * 2] = positions[visible * 2]!;
+            expanded[index * 2 + 1] = positions[visible * 2 + 1]!;
+          });
+        }
+        if (subsetIds) {
+          canvasRef.current?.applyPositions(positions, subsetIds);
+        } else {
+          latest = expanded ?? positions;
+          canvasRef.current?.applyPositions(latest);
+        }
+        if (!boundedModel && Date.now() - lastSave > 2_000) save();
         if (store.getState().layout.kind !== "paused") store.setLayout({ kind: "running", iterations });
       },
       onState(s) {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         const current = store.getState().layout;
         const iterations = "iterations" in current ? current.iterations : 0;
         if (s === "running") store.setLayout({ kind: "running", iterations });
         if (s === "paused") store.setLayout({ kind: "paused", iterations });
         if (s === "done" || s === "stopped") { save(); store.setLayout({ kind: "settled", iterations }); }
       },
-      onError: (message) => { if (!cancelled) store.setLayout({ kind: "error", message }); },
-    }).then((handle) => {
-      if (cancelled) { if (handle.state === "running") handle.teardown(); return; }
-      if (handle.state === "cached-only") { setLayoutAvailable(false); setSemanticOn(false); store.setLayout({ kind: "cached-only", reason: handle.reason }); }
-      else {
-        layoutRef.current = handle;
-        setLayoutAvailable(true);
-        const drift = model.nodes.flatMap((node, index) => {
-          const pinned = store.getState().pinned.has(node.id);
-          if (pinned === (initialFixed[index] === 1)) return [];
-          const live = canvasRef.current?.positionOf(node.id);
-          return [{ index, fixed: pinned, ...(live ? { position: live } : {}) }];
-        });
-        if (drift.length) handle.fix(drift);
-        store.setLayout({ kind: "running", iterations: 0 });
+      onError: (message) => { if (!controller.signal.aborted) store.setLayout({ kind: "error", message }); },
+    };
+    // Publication follows the worker's cadence for the full layout input (structural links plus semantic springs),
+    // since each batch repaints the whole canvas.
+    // A restart from a filter change keeps a layout the person paused paused, even across a filter that made it
+    // unavailable for a while.
+    const keepPaused = Boolean(boundedModel) && pausedByPerson.current;
+    const start = boundedModel ? startBoundedLayout(initial, callbacks, undefined, batchIntervalMs(model.edges.length + (semanticEdges?.length ?? 0))) : startLayout({
+      ...callbacks,
+      moduleUrl: moduleUrl ?? "",
+      workerAllowed: moduleUrl ? env.workerAllowed : false,
+      createWorker: env.createWorker,
+      hostWorker,
+      signal: controller.signal,
+      graph: initial,
+    });
+    void Promise.resolve(start).then((handle) => {
+      if (controller.signal.aborted) { if (handle.state === "running") handle.teardown(); return; }
+      if (handle.state === "cached-only") {
+        setLayoutMode("cached");
+        setWorkerRefused(true);
+        if (!allowBoundedLayout) setSemanticOn(false);
+        store.setLayout({ kind: "cached-only", reason: handle.reason });
+        return;
       }
+      activeHandle = handle;
+      layoutRef.current = { handle, model: layoutModel };
+      setLayoutMode(boundedModel ? "bounded" : "worker");
+      const drift = layoutModel.nodes.flatMap((node, index) => {
+        const pinned = store.getState().pinned.has(node.id);
+        if (pinned === (initial.fixed?.[index] === 1)) return [];
+        const live = canvasRef.current?.positionOf(node.id);
+        return [{ index, fixed: pinned, ...(live ? { position: live } : {}) }];
+      });
+      if (drift.length) handle.fix(drift);
+      store.setLayout({ kind: "running", iterations: 0 });
+      if (keepPaused) handle.pause();
     }).catch((error: unknown) => {
-      if (cancelled) return;
+      if (controller.signal.aborted) return;
       const detail = error instanceof Error ? error.message : String(error);
       store.setLayout({ kind: "error", message: `the graph layout could not start (${detail}); the canvas keeps the cached positions. Reload the panel to try again.` });
     });
-    return () => { cancelled = true; save(); layoutRef.current?.teardown(); layoutRef.current = null; };
-  }, [model, store, canvasReady, semanticEdges, moduleUrl]);
+    return () => {
+      controller.abort();
+      activeHandle?.teardown();
+      layoutRef.current = null;
+      save();
+    };
+  }, [model, store, canvasReady, semanticEdges, moduleUrl, hostWorker, allowBoundedLayout, boundedModel]);
 
   useEffect(() => { canvasRef.current?.update(state); }, [state]);
   // A selection made from inside the details column (search results, insights) keeps the focused control in view as
@@ -277,10 +339,11 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
   const togglePin = (id: string) => {
     const wasPinned = store.getState().pinned.has(id);
     store.togglePin(id);
-    const index = model.nodes.findIndex((n) => n.id === id);
+    const layout = layoutRef.current;
+    const index = layout?.model.nodes.findIndex((n) => n.id === id) ?? -1;
     const live = canvasRef.current?.positionOf(id) ?? undefined;
-    layoutRef.current?.fix([{ index, fixed: !wasPinned, ...(live ? { position: live } : {}) }]);
-    if (store.getState().layout.kind === "settled" && layoutRef.current) {
+    if (index >= 0) layout?.handle.fix([{ index, fixed: !wasPinned, ...(live ? { position: live } : {}) }]);
+    if (store.getState().layout.kind === "settled" && index >= 0) {
       store.setLayout({ kind: "running", iterations: (store.getState().layout as { iterations: number }).iterations });
     }
   };
@@ -293,6 +356,8 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
     }
     return positions;
   };
+  const semanticOverLimit = Boolean(boundedModel && (!boundedModel.nodes.length || boundedModel.nodes.length > BOUNDED_NODE_LIMIT));
+  const semanticAvailable = layoutMode === "worker" || layoutMode === "bounded" || Boolean(boundedModel);
   const running = state.layout.kind === "running";
   const paused = state.layout.kind === "paused";
 
@@ -344,17 +409,18 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
     <section className="vmem-graph" aria-label="Vault graph">
       <div className="vmem-graph-bar" role="toolbar" aria-label="Graph controls">
         <span className="vmem-sub">{state.derived.visibleModel.nodes.length} notes · {state.derived.visibleModel.edges.length} links{model.edges.length > LOD_EDGE_THRESHOLD ? " · large graph, detail reduced while moving" : ""}</span>
+        {layoutMode && <span className="vmem-chip">Layout: {layoutMode}</span>}
         <GraphExportButton model={state.derived.visibleModel} positions={readVisiblePositions} disabledReason={exportDisabledReason} />
         <button type="button" className="vmem-button" aria-pressed={state.mode === "global"} onClick={() => store.setMode("global")}>Global view</button>
         <button type="button" className="vmem-button" aria-pressed={state.mode === "local"} disabled={!selected} onClick={() => selected && store.openLocal(selected.id)}>Local view</button>
         <button type="button" className="vmem-button" aria-pressed={state.mode === "chains"} onClick={() => store.setMode("chains")}>Decision chains</button>
-        {enrichment && graphSnapshot && layoutAvailable && <button type="button" className="vmem-button" aria-pressed={semanticOn} onClick={() => { setSemanticError(null); setSemanticOn(!semanticOn); }}>Semantic layout</button>}
+        {enrichment && graphSnapshot && semanticAvailable && <button type="button" className="vmem-button" disabled={semanticOverLimit && !semanticOn} aria-pressed={semanticOn} onClick={() => { setSemanticError(null); setSemanticOn(!semanticOn); }}>Semantic layout</button>}
         <button type="button" className="vmem-button" disabled={!selected} aria-pressed={state.pathSourceId !== null && !state.path} onClick={() => selected && store.pathTo(selected.id)}>
           {state.pathSourceId && !state.path ? "Path to…" : "Path from"}
         </button>
         <button type="button" className="vmem-button" disabled={!selected} aria-pressed={selected ? state.pinned.has(selected.id) : false} onClick={() => selected && togglePin(selected.id)}>Pin</button>
         {model.enriched ? <button type="button" className="vmem-button" aria-pressed={state.colorByCommunity} onClick={() => store.setColorByCommunity(!state.colorByCommunity)}>Communities</button> : null}
-        {running || paused ? <button type="button" className="vmem-button" onClick={() => (paused ? layoutRef.current?.resume() : layoutRef.current?.pause())}>{paused ? "Resume layout" : "Pause layout"}</button> : null}
+        {running || paused ? <button type="button" className="vmem-button" onClick={() => { pausedByPerson.current = !paused; if (paused) layoutRef.current?.handle.resume(); else layoutRef.current?.handle.pause(); }}>{paused ? "Resume layout" : "Pause layout"}</button> : null}
       </div>
       <p className="vmem-sub vmem-graph-status" role="status">{layoutLabel(state.layout)}</p>
       {canvasError ? <Notice tone="err">{canvasError}</Notice> : null}

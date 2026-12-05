@@ -57,6 +57,8 @@ export interface ActionInput extends Params {
 export interface Host {
   /** Element the client renders into. The client owns its contents and removes them on `destroy`. */
   mount: HTMLElement;
+  /** Starts this panel module through the console shell worker shim, when available. */
+  worker?(): Promise<Worker>;
   /** Ask for the current panel's data. `panel` is used by hosts that route it themselves (standalone, fake). */
   snapshot(input: SnapshotInput): Promise<SnapshotReply>;
   /** One provider call, including the confirm round trip of a write. */
