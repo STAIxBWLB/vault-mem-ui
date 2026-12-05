@@ -65,9 +65,23 @@ export async function startLayout(options: StartLayoutOptions): Promise<LayoutHa
   const create = options.createWorker ?? (typeof Worker === "undefined" ? undefined : (url: URL | string, o: WorkerOptions) => new Worker(url, o));
   if (!options.hostWorker && !create) return Promise.resolve(cachedOnly("this browser has no Worker support"));
 
+  const startTimeoutMs = options.startTimeoutMs ?? WORKER_START_TIMEOUT_MS;
   let worker: Worker;
   try {
-    worker = options.hostWorker ? await options.hostWorker() : create!(options.moduleUrl, { type: "module", name: LAYOUT_WORKER_NAME });
+    if (options.hostWorker) {
+      // The shim's promise may never settle; the start timeout covers it, and a late worker is terminated on arrival.
+      const pending = options.hostWorker();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const started = await Promise.race([pending, new Promise<null>((done) => { timer = setTimeout(() => done(null), startTimeoutMs); })])
+        .finally(() => clearTimeout(timer));
+      if (!started) {
+        void pending.then((late) => late.terminate(), () => {});
+        return cachedOnly(`the layout worker did not start within ${startTimeoutMs / 1000} s`);
+      }
+      worker = started;
+    } else {
+      worker = create!(options.moduleUrl, { type: "module", name: LAYOUT_WORKER_NAME });
+    }
   } catch (error) {
     const name = error instanceof Error ? error.name : "";
     return Promise.resolve(cachedOnly(name === "SecurityError" ? "the page's security policy refused the layout worker" : `the layout worker could not start (${error instanceof Error ? error.message : String(error)})`));
@@ -96,8 +110,8 @@ export async function startLayout(options: StartLayoutOptions): Promise<LayoutHa
     const timer = setTimeout(() => {
       if (ready) return;
       end();
-      resolve(cachedOnly(`the layout worker did not start within ${(options.startTimeoutMs ?? WORKER_START_TIMEOUT_MS) / 1000} s`));
-    }, options.startTimeoutMs ?? WORKER_START_TIMEOUT_MS);
+      resolve(cachedOnly(`the layout worker did not start within ${startTimeoutMs / 1000} s`));
+    }, startTimeoutMs);
 
     options.signal?.addEventListener("abort", abort, { once: true });
 

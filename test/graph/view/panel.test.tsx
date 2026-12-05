@@ -871,7 +871,9 @@ describe("link authoring", () => {
 
 test("a refused console worker keeps semantic layout available after filtering below the visible node cap", async () => {
   const fake = fakeCanvas();
-  configureGraph({ canvasDeps: async () => fake.deps });
+  const writes: string[] = [];
+  const storage = { getItem: () => null, setItem: (key: string) => { writes.push(key); } };
+  configureGraph({ canvasDeps: async () => fake.deps, storage });
   const largeGraph = {
     nodes: [...graph.nodes, ...Array.from({ length: 2_500 }, (_, i) => ({ id: `extra-${i}`, label: `Extra ${i}`, relPath: `notes/extra-${i}.md` }))],
     edges: graph.edges,
@@ -902,4 +904,14 @@ test("a refused console worker keeps semantic layout available after filtering b
   expect(semanticRequests).toBe(1);
   expect(semantic().getAttribute("aria-pressed")).toBe("true");
   expect(probes).toBe(1);
+
+  // Back above the cap: the subset layout stays out of the plain cache, and semantic layout can still be switched off.
+  const global = [...container.querySelectorAll("button")].find((button) => button.textContent === "Global view")!;
+  await act(async () => global.click());
+  await flush();
+  expect(semantic().disabled).toBe(false);
+  await act(async () => semantic().click());
+  expect(semantic().getAttribute("aria-pressed")).toBe("false");
+  expect(semantic().disabled).toBe(true);
+  expect(writes).toEqual([]);
 });

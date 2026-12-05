@@ -6,6 +6,10 @@ section. `## [Unreleased]` holds the work that no release has shipped yet.
 
 ## [Unreleased]
 
+### Added
+
+- On static multi-node `acon` hosts the graph lays out through the console's module worker. When that worker cannot start, ForceAtlas2 runs on the main thread in 8 ms frame slices for up to 2,500 visible notes, and the toolbar shows the layout mode (`worker`, `bounded` or `cached`). A layout of a filtered subset is not saved to the position cache.
+
 ## [0.4.0] - 2026-12-04
 
 Requires `@staix/vault-mem` 0.14.0.

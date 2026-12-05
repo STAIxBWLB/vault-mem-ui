@@ -230,8 +230,10 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
 
     const expanded = projection ? new Float32Array(model.nodes.length * 2) : undefined;
     if (expanded) model.nodes.forEach(({ id }, index) => expanded.set(livePosition(id, index), index * 2));
+    // A layout of a filtered subset never enters the plain cache: hidden notes would keep stale neighbours.
+    const saveable = !semanticEdges && layoutModel.nodes.length === model.nodes.length;
     const save = () => {
-      if (latest && !semanticEdges) {
+      if (latest && saveable) {
         store.savePositions(latest);
         latest = null;
         lastSave = Date.now();
@@ -397,7 +399,7 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
         <button type="button" className="vmem-button" aria-pressed={state.mode === "global"} onClick={() => store.setMode("global")}>Global view</button>
         <button type="button" className="vmem-button" aria-pressed={state.mode === "local"} disabled={!selected} onClick={() => selected && store.openLocal(selected.id)}>Local view</button>
         <button type="button" className="vmem-button" aria-pressed={state.mode === "chains"} onClick={() => store.setMode("chains")}>Decision chains</button>
-        {enrichment && graphSnapshot && semanticAvailable && <button type="button" className="vmem-button" disabled={semanticOverLimit} aria-pressed={semanticOn} onClick={() => { setSemanticError(null); setSemanticOn(!semanticOn); }}>Semantic layout</button>}
+        {enrichment && graphSnapshot && semanticAvailable && <button type="button" className="vmem-button" disabled={semanticOverLimit && !semanticOn} aria-pressed={semanticOn} onClick={() => { setSemanticError(null); setSemanticOn(!semanticOn); }}>Semantic layout</button>}
         <button type="button" className="vmem-button" disabled={!selected} aria-pressed={state.pathSourceId !== null && !state.path} onClick={() => selected && store.pathTo(selected.id)}>
           {state.pathSourceId && !state.path ? "Path to…" : "Path from"}
         </button>

@@ -68,6 +68,18 @@ test("a worker returned after the graph unmounts is terminated before initializa
   expect(terminated).toBe(true);
 });
 
+test("a console worker that never starts falls back after the start timeout, and a late one is terminated", async () => {
+  const { promise, resolve } = Promise.withResolvers<Worker>();
+  const result = await startLayout({ hostWorker: () => promise, moduleUrl: "", graph: small, startTimeoutMs: 10, onPositions() {} });
+  expect(result.state).toBe("cached-only");
+  expect((result as { reason: string }).reason).toContain("did not start within");
+  let terminated = false;
+  resolve({ terminate() { terminated = true; } } as Worker);
+  await promise;
+  await Promise.resolve();
+  expect(terminated).toBe(true);
+});
+
 function fakeFrames() {
   let scheduled: (() => void) | undefined;
   let now = 0;
