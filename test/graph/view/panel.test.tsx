@@ -240,6 +240,29 @@ test("host hooks survive a rebuilt graph: no focus replay, cleared selection rep
   expect(selections.map((target) => target?.id ?? null)).toEqual(["a", "b", null, "d", null]);
 });
 
+test("host focus selects and inspects without a canvas, and a vault switch reports the cleared selection", async () => {
+  configureGraph({ moduleUrl: "x", canvasDeps: async () => { throw new Error("no canvas"); } });
+  const selections: (GraphNoteTarget | null)[] = [];
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  const host: Host = {
+    mount: container,
+    theme: () => ({ mode: "light" }),
+    async snapshot(input) { return input.vault === "empty" ? { graph: { nodes: [], edges: [] }, graphStats: { vault: "empty" } } : { graph, graphStats: { vault: "example" } }; },
+    async action() { return {}; },
+  };
+  const render = (vault: string) => act(async () => root!.render(<VaultGraphSurface host={host} vault={vault} focus={{ target: { id: "b", path: "notes/b.md" }, key: 1 }} onSelectionChange={(target) => selections.push(target)} />));
+  await render("example");
+  await flush();
+  expect(container.textContent).toContain("Export unavailable: the graph canvas could not start.");
+  expect(container.querySelector(".vmem-graph-inspector-title")?.textContent).toBe("Beta");
+  await render("empty");
+  await flush();
+  expect(container.textContent).toContain("No notes to graph");
+  expect(selections.map((target) => target?.id ?? null)).toEqual(["b", null]);
+});
+
 test("host focus reveals a note hidden by search before selecting it", async () => {
   const fake = fakeCanvas();
   configureGraph({ moduleUrl: "x", canvasDeps: async () => fake.deps, createWorker: () => new FakeWorker() as unknown as Worker });

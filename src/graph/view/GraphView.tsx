@@ -95,12 +95,16 @@ export function declaredActions(reply: SnapshotReply): string[] {
   return Array.isArray(actions) ? actions.filter((action): action is string => typeof action === "string") : [];
 }
 
+/** Host hook bookkeeping that must outlive a rebuilt canvas, and for the graph client a remounted panel too. */
+export interface HostSession { focusKey: string | number | undefined; selection: string | null }
+
 interface GraphIntegration {
   callbacks?: GraphClientCallbacks & GraphHostHooks;
+  hostSession?: { current: HostSession };
   layoutWorkerUrl?: string | URL;
 }
 
-export function GraphPanel({ reply, params, navigate, theme, beginWrite, graphSnapshot, hostWorker, allowBoundedLayout, callbacks, layoutWorkerUrl }: ViewProps & GraphIntegration) {
+export function GraphPanel({ reply, params, navigate, theme, beginWrite, graphSnapshot, hostWorker, allowBoundedLayout, callbacks, layoutWorkerUrl, hostSession: sharedSession }: ViewProps & GraphIntegration) {
   // Every poll or push hands over a new reply object; only a changed graph may rebuild the view (and its worker).
   // Content is compared exactly (no hash, so no collisions); the generation counter is the React key.
   const parsed = useMemo(() => readGraphInput(reply.graph), [reply.graph]);
@@ -113,7 +117,8 @@ export function GraphPanel({ reply, params, navigate, theme, beginWrite, graphSn
   const model = useMemo(() => (parsed ? buildGraphModel(parsed) : null), [generation]); // keyed on content, not identity
   // Host hook bookkeeping lives above the generation-keyed canvas: a rebuilt canvas neither replays a consumed focus
   // request nor forgets a selection the host was told about.
-  const hostSession = useRef<HostSession>({ focusKey: undefined, selection: null });
+  const ownSession = useRef<HostSession>({ focusKey: undefined, selection: null });
+  const hostSession = sharedSession ?? ownSession;
   const showsCanvas = typeof reply.error !== "string" && Boolean(model?.nodes.length);
   useEffect(() => {
     if (showsCanvas || hostSession.current.selection === null) return;
@@ -129,8 +134,6 @@ export function GraphPanel({ reply, params, navigate, theme, beginWrite, graphSn
   const stats = reply.graphStats as { revision?: string; vault?: string; placeholdersOmitted?: number } | undefined;
   return <>{Number(stats?.placeholdersOmitted) > 0 && <Notice tone="warn">Some unresolved links were omitted by the provider because the graph reached its size limit.</Notice>}<GraphCanvasView key={generation} hostSession={hostSession} hostWorker={hostWorker} allowBoundedLayout={allowBoundedLayout} callbacks={callbacks} layoutWorkerUrl={layoutWorkerUrl} model={model} params={params} navigate={navigate} beginWrite={beginWrite} graphSnapshot={graphSnapshot} enrichment={reply.enrichment !== undefined} vault={stats?.vault} revision={stats?.revision} canLink={declaredActions(reply).includes("link")} themeKey={theme ? theme.mode + JSON.stringify(theme.tokens ?? {}) : ""} /></>;
 }
-
-interface HostSession { focusKey: string | number | undefined; selection: string | null }
 
 function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, enrichment, vault, revision, canLink, themeKey, callbacks, layoutWorkerUrl, hostWorker, allowBoundedLayout, hostSession }: GraphIntegration & Pick<ViewProps, "hostWorker" | "allowBoundedLayout"> & { hostSession: { current: HostSession }; model: GraphModel; params: Record<string, string>; navigate: ViewProps["navigate"]; beginWrite: ViewProps["beginWrite"]; graphSnapshot: ViewProps["graphSnapshot"]; enrichment: boolean; vault?: string; revision?: string; canLink: boolean; themeKey: string }) {
   const layoutSave = useRef(callbacks?.onLayoutSave);
@@ -338,7 +341,7 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
   // Host focus: a new key selects the note, reveals it if a filter or view hides it, centres it and opens its inspector.
   const focusRequest = callbacks?.focus ?? null;
   useEffect(() => {
-    if (!focusRequest || !canvasReady || hostSession.current.focusKey === focusRequest.key) return;
+    if (!focusRequest || hostSession.current.focusKey === focusRequest.key) return;
     hostSession.current.focusKey = focusRequest.key;
     const { target } = focusRequest;
     if (target.vault && (vault ?? params.vault) && target.vault !== (vault ?? params.vault)) return;
@@ -346,10 +349,18 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
     if (!node) return;
     if (!store.getState().derived.visibleNodeIds.has(node.id)) { store.setMode("global"); store.setProfile({ ...OPEN_PROFILE }); store.setSearch(""); }
     store.select(node.id);
-    canvasRef.current?.focusNode(node.id);
     revealInspector(sidebarRef.current);
+    // Selection and the inspector work without the canvas; only centring waits for it.
+    if (canvasReady) canvasRef.current?.focusNode(node.id);
+    else pendingCenter.current = node.id;
     // Only a new key is a new request; the target object may be rebuilt on every host render.
-  }, [focusRequest?.key, canvasReady]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [focusRequest?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pendingCenter = useRef<string | null>(null);
+  useEffect(() => {
+    if (!canvasReady || !pendingCenter.current) return;
+    canvasRef.current?.focusNode(pendingCenter.current);
+    pendingCenter.current = null;
+  }, [canvasReady]);
 
   // Selection reports: every change, host focus included, and null when cleared or when a rebuilt graph drops it.
   useEffect(() => {
