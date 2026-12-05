@@ -111,18 +111,30 @@ export function startBoundedLayout(graph: LayoutGraph, callbacks: LayoutCallback
   const schedule = () => { frame ??= frames.request(tick); };
   let unpublished = false;
   let lastPublish = -Infinity;
+  let repaintFrame = false;
   function tick(): void {
     frame = undefined;
     if (state !== "running" && state !== "done") return;
-    // Publishing (canvas write-back and status) gets its own frame, outside the compute budget below, and no more
-    // often than the worker path publishes for the same canvas: each batch makes Sigma re-process the whole graph.
-    if (unpublished && (state === "done" || frames.now() - lastPublish >= publishIntervalMs)) {
-      unpublished = false;
-      lastPublish = frames.now();
-      callbacks.onPositions(positions.slice(), iterations);
-      if (state === "done") callbacks.onState?.("done");
+    // The frame after a publication belongs to Sigma's repaint, which re-processes the whole graph: no compute there.
+    if (repaintFrame) {
+      repaintFrame = false;
+      if (state === "done" && !unpublished) callbacks.onState?.("done");
       else schedule();
       return;
+    }
+    // Publishing (canvas write-back and status) gets its own frame, outside the compute budget below, and no more
+    // often than the worker path publishes for the same canvas, the final batch included.
+    if (unpublished) {
+      if (frames.now() - lastPublish < publishIntervalMs) {
+        if (state === "done") { schedule(); return; }
+      } else {
+        unpublished = false;
+        lastPublish = frames.now();
+        callbacks.onPositions(positions.slice(), iterations);
+        repaintFrame = true;
+        schedule();
+        return;
+      }
     }
     if (state !== "running") return;
     const deadline = frames.now() + BOUNDED_FRAME_MS;
@@ -140,8 +152,7 @@ export function startBoundedLayout(graph: LayoutGraph, callbacks: LayoutCallback
       pending = iterate();
     }
     unpublished ||= iterations !== previousIterations;
-    if (unpublished) schedule();
-    else if (state === "done") callbacks.onState?.("done");
+    if (state === "done" && !unpublished) callbacks.onState?.("done");
     else schedule();
   }
   const cancel = () => {

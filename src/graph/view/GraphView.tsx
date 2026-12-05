@@ -138,6 +138,7 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
   const sidebarRef = useRef<HTMLElement | null>(null);
   const canvasRef = useRef<GraphCanvasHandle | null>(null);
   const layoutRef = useRef<{ handle: LayoutHandle; model: GraphModel } | null>(null);
+  const pausedByPerson = useRef(false);
   const [canvasError, setCanvasError] = useState<string | null>(null);
   const [canvasReady, setCanvasReady] = useState(false);
   const [layoutMode, setLayoutMode] = useState<"worker" | "cached" | "bounded">();
@@ -271,8 +272,9 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
       },
       onError: (message) => { if (!controller.signal.aborted) store.setLayout({ kind: "error", message }); },
     };
-    // A restart from a filter change keeps a paused layout paused.
-    const keepPaused = Boolean(boundedModel) && store.getState().layout.kind === "paused";
+    // A restart from a filter change keeps a layout the person paused paused, even across a filter that made it
+    // unavailable for a while.
+    const keepPaused = Boolean(boundedModel) && pausedByPerson.current;
     const start = boundedModel ? startBoundedLayout(initial, callbacks, undefined, batchIntervalMs(model.edges.length)) : startLayout({
       ...callbacks,
       moduleUrl: moduleUrl ?? "",
@@ -416,7 +418,7 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
         </button>
         <button type="button" className="vmem-button" disabled={!selected} aria-pressed={selected ? state.pinned.has(selected.id) : false} onClick={() => selected && togglePin(selected.id)}>Pin</button>
         {model.enriched ? <button type="button" className="vmem-button" aria-pressed={state.colorByCommunity} onClick={() => store.setColorByCommunity(!state.colorByCommunity)}>Communities</button> : null}
-        {running || paused ? <button type="button" className="vmem-button" onClick={() => (paused ? layoutRef.current?.handle.resume() : layoutRef.current?.handle.pause())}>{paused ? "Resume layout" : "Pause layout"}</button> : null}
+        {running || paused ? <button type="button" className="vmem-button" onClick={() => { pausedByPerson.current = !paused; if (paused) layoutRef.current?.handle.resume(); else layoutRef.current?.handle.pause(); }}>{paused ? "Resume layout" : "Pause layout"}</button> : null}
       </div>
       <p className="vmem-sub vmem-graph-status" role="status">{layoutLabel(state.layout)}</p>
       {canvasError ? <Notice tone="err">{canvasError}</Notice> : null}

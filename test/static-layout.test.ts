@@ -80,7 +80,7 @@ test("a console worker that never starts falls back after the start timeout, and
   expect(terminated).toBe(true);
 });
 
-function fakeFrames() {
+function fakeFrames(monotonic = false) {
   let scheduled: (() => void) | undefined;
   let now = 0;
   return {
@@ -90,9 +90,9 @@ function fakeFrames() {
     step() {
       const callback = scheduled;
       scheduled = undefined;
-      now = 0;
+      const start = monotonic ? now : (now = 0);
       callback?.();
-      return now;
+      return now - start;
     },
     get pending() { return Boolean(scheduled); },
   };
@@ -136,6 +136,39 @@ test("bounded publication waits for the canvas batch interval while computing co
   expect(batches).toBeLessThanOrEqual(2);
   layout.teardown();
 });
+
+test("the frame after a publication is left to the canvas repaint", () => {
+  const frames = fakeFrames();
+  const count = BOUNDED_NODE_LIMIT;
+  const graph = { ...small, nodeCount: count, positions: new Float32Array(count * 2).map((_, i) => i % 97), fixed: undefined, weights: undefined };
+  let batches = 0;
+  const layout = startBoundedLayout(graph, { onPositions() { batches++; } }, frames);
+  if (layout.state !== "running") throw new Error(layout.reason);
+  let guard = 0;
+  while (batches === 0 && guard++ < 10_000) frames.step();
+  expect(batches).toBe(1);
+  expect(frames.step()).toBeLessThan(BOUNDED_FRAME_MS);
+  expect(frames.step()).toBeGreaterThan(BOUNDED_FRAME_MS);
+  layout.teardown();
+});
+
+test("the final batch also waits for the publication interval before done", () => {
+  const settle = (intervalMs: number) => {
+    const frames = fakeFrames(true);
+    let batches = 0;
+    let done = false;
+    const layout = startBoundedLayout(small, { onPositions() { batches++; }, onState(s) { if (s === "done") done = true; } }, frames, intervalMs);
+    if (layout.state !== "running") throw new Error(layout.reason);
+    for (let i = 0; i < 50_000 && frames.pending; i++) frames.step();
+    layout.teardown();
+    return { batches, done };
+  };
+  // With a short interval the layout settles and reports done after its final batch.
+  expect(settle(10).done).toBe(true);
+  // With an interval longer than the run, the final batch waits like any other: one batch, and done not yet reported.
+  expect(settle(1e9)).toEqual({ batches: 1, done: false });
+});
+
 
 test("bounded fallback yields before a full dense iteration and rejects more than 2,500 nodes", () => {
   const frames = fakeFrames();
