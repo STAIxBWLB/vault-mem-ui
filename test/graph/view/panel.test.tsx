@@ -302,6 +302,24 @@ test("a vault-qualified focus is ignored when the shown vault is unknown", async
   expect(container.querySelector(".vmem-graph-inspector-title")).toBeNull();
 });
 
+test("identical graph content from another vault starts a fresh selection and reports the clear", async () => {
+  const fake = fakeCanvas();
+  configureGraph({ moduleUrl: "x", canvasDeps: async () => fake.deps, createWorker: () => new FakeWorker() as unknown as Worker });
+  const selections: (GraphNoteTarget | null)[] = [];
+  const hooks: GraphHostHooks = { onSelectionChange: (target) => selections.push(target) };
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  const render = (vault: string) => act(async () => root!.render(<GraphPanel reply={{ graph, graphStats: { vault } }} params={{}} navigate={() => {}} beginWrite={() => {}} callbacks={hooks} />));
+  await render("one");
+  await flush();
+  await act(async () => fake.handlers.get("clickNode")!({ node: "a" }));
+  await render("two");
+  await flush();
+  expect(container.querySelector(".vmem-graph-inspector-title")).toBeNull();
+  expect(selections).toEqual([{ vault: "one", path: "notes/a.md", id: "a" }, null]);
+});
+
 test("host focus reveals a note hidden by search before selecting it", async () => {
   const fake = fakeCanvas();
   configureGraph({ moduleUrl: "x", canvasDeps: async () => fake.deps, createWorker: () => new FakeWorker() as unknown as Worker });

@@ -111,7 +111,9 @@ export function GraphPanel({ reply, params, navigate, theme, beginWrite, graphSn
   // Derived state (React's "store information from previous renders" pattern): a changed content bumps the
   // generation during render; no ref is written while rendering.
   const [seen, setSeen] = useState<{ content: string | null; generation: number }>({ content: null, generation: 0 });
-  const content = parsed ? graphContent(parsed) : null;
+  // The vault is part of the identity: identical content from another vault still starts a fresh view and selection.
+  const shownVault = (reply.graphStats as { vault?: string } | undefined)?.vault;
+  const content = parsed ? `${shownVault ?? ""}\n${graphContent(parsed)}` : null;
   if (content !== seen.content) setSeen({ content, generation: seen.generation + 1 });
   const generation = content !== seen.content ? seen.generation + 1 : seen.generation;
   const model = useMemo(() => (parsed ? buildGraphModel(parsed) : null), [generation]); // keyed on content, not identity
@@ -197,6 +199,7 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
     return () => { active = false; };
   }, [enrichment, vault, graphSnapshot, selected?.relPath]);
 
+  const pendingCenter = useRef<string | null>(null);
   useEffect(() => {
     setCanvasReady(false);
     setCanvasError(null);
@@ -210,6 +213,10 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
         onClick: (id) => { store.select(id); if (id) revealInspector(sidebarRef.current); },
         onCamera: (ratio) => store.setCamera(ratio),
       }, deps);
+      // A host focus that arrived while no canvas existed centres now, unless the selection has moved on since.
+      const pending = pendingCenter.current;
+      pendingCenter.current = null;
+      if (pending && store.getState().selectedId === pending) canvasRef.current.focusNode(pending);
       setCanvasReady(true);
     }).catch((error: unknown) => {
       if (cancelled) return;
@@ -357,13 +364,6 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
     else pendingCenter.current = node.id;
     // Only a new key is a new request; the target object may be rebuilt on every host render.
   }, [focusRequest?.key]); // eslint-disable-line react-hooks/exhaustive-deps
-  const pendingCenter = useRef<string | null>(null);
-  useEffect(() => {
-    if (!canvasReady || !pendingCenter.current) return;
-    // A newer selection (or a filter that dropped the note) supersedes the deferred centring.
-    if (store.getState().selectedId === pendingCenter.current) canvasRef.current?.focusNode(pendingCenter.current);
-    pendingCenter.current = null;
-  }, [canvasReady]);
 
   // Selection reports: every change, host focus included, and null when cleared or when a rebuilt graph drops it.
   useEffect(() => {
