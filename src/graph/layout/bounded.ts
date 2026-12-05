@@ -31,7 +31,8 @@ export function startBoundedLayout(graph: LayoutGraph, callbacks: LayoutCallback
   const mass = new Float32Array(count).fill(1);
   let previousForce = new Float32Array(positions.length);
   let force = new Float32Array(positions.length);
-  const convergence = new Float32Array(count).fill(1);
+  let convergence = new Float32Array(count).fill(1);
+  let nextConvergence = new Float32Array(count);
   const { scalingRatio, gravity, slowDown } = inferLayoutSettings(count) as Required<ReturnType<typeof inferLayoutSettings>>;
   let iterations = 0;
   let streak = 0;
@@ -88,7 +89,7 @@ export function startBoundedLayout(graph: LayoutGraph, callbacks: LayoutCallback
       const damping = 1 + Math.sqrt(mass[node]! * Math.hypot(oldX - dx, oldY - dy));
       const traction = Math.hypot(oldX + dx, oldY + dy) / 2;
       const speed = convergence[node]! * Math.log1p(traction) / damping;
-      if (!fixed[node]) convergence[node] = Math.min(1, Math.sqrt(speed * (dx * dx + dy * dy) / damping));
+      nextConvergence[node] = fixed[node] ? convergence[node]! : Math.min(1, Math.sqrt(speed * (dx * dx + dy * dy) / damping));
       const step = fixed[node] ? 0 : speed / slowDown;
       const x = next[index] = positions[index]! + dx * step;
       const y = next[index + 1] = positions[index + 1]! + dy * step;
@@ -98,6 +99,8 @@ export function startBoundedLayout(graph: LayoutGraph, callbacks: LayoutCallback
     }
     [positions, next] = [next, positions];
     [previousForce, force] = [force, previousForce];
+    // Convergence commits with positions, so an iteration discarded by fix() leaves no trace.
+    [convergence, nextConvergence] = [nextConvergence, convergence];
     iterations++;
     streak = (extent ? Math.sqrt(moved / extent) : moved ? Infinity : 0) < CONVERGED_MOVEMENT ? streak + 1 : 0;
   }
@@ -106,8 +109,18 @@ export function startBoundedLayout(graph: LayoutGraph, callbacks: LayoutCallback
   let initialized = false;
   let pending = iterate();
   const schedule = () => { frame ??= frames.request(tick); };
+  let unpublished = false;
   function tick(): void {
     frame = undefined;
+    if (state !== "running" && state !== "done") return;
+    // Publishing (canvas write-back and status) gets its own frame, outside the compute budget below.
+    if (unpublished) {
+      unpublished = false;
+      callbacks.onPositions(positions.slice(), iterations);
+      if (state === "done") callbacks.onState?.("done");
+      else schedule();
+      return;
+    }
     if (state !== "running") return;
     const deadline = frames.now() + BOUNDED_FRAME_MS;
     const previousIterations = iterations;
@@ -123,9 +136,10 @@ export function startBoundedLayout(graph: LayoutGraph, callbacks: LayoutCallback
       }
       pending = iterate();
     }
-    if (iterations !== previousIterations) callbacks.onPositions(positions.slice(), iterations);
-    if (state === "done") callbacks.onState?.("done");
-    else if (state === "running") schedule();
+    unpublished ||= iterations !== previousIterations;
+    if (unpublished) schedule();
+    else if (state === "done") callbacks.onState?.("done");
+    else schedule();
   }
   const cancel = () => {
     if (frame !== undefined) frames.cancel(frame);

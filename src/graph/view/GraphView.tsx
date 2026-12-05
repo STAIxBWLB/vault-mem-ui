@@ -228,10 +228,13 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
     // A restart begins at the displayed coordinates, even when a plain cache exists.
     layoutModel.nodes.forEach(({ id }, index) => initial.positions.set(livePosition(id, index), index * 2));
 
-    const expanded = projection ? new Float32Array(model.nodes.length * 2) : undefined;
-    if (expanded) model.nodes.forEach(({ id }, index) => expanded.set(livePosition(id, index), index * 2));
     // Only a layout of every note and link enters the plain cache; a filtered one lacks notes or springs.
     const saveable = !semanticEdges && layoutModel.nodes.length === model.nodes.length && layoutModel.edges.length === model.edges.length;
+    // A savable bounded layout is expanded to model order for the cache; any other subset is applied node by node, so
+    // publishing a filtered batch costs what the visible cap allows rather than the whole graph.
+    const expanded = projection && saveable ? new Float32Array(model.nodes.length * 2) : undefined;
+    if (expanded) model.nodes.forEach(({ id }, index) => expanded.set(livePosition(id, index), index * 2));
+    const subsetIds = projection && !saveable ? layoutModel.nodes.map(({ id }) => id) : undefined;
     const save = () => {
       if (latest && saveable) {
         store.savePositions(latest);
@@ -248,8 +251,12 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
             expanded[index * 2 + 1] = positions[visible * 2 + 1]!;
           });
         }
-        latest = expanded ?? positions;
-        canvasRef.current?.applyPositions(latest);
+        if (subsetIds) {
+          canvasRef.current?.applyPositions(positions, subsetIds);
+        } else {
+          latest = expanded ?? positions;
+          canvasRef.current?.applyPositions(latest);
+        }
         if (!boundedModel && Date.now() - lastSave > 2_000) save();
         if (store.getState().layout.kind !== "paused") store.setLayout({ kind: "running", iterations });
       },

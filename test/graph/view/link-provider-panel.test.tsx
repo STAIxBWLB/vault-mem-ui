@@ -81,6 +81,7 @@ function fakeLayout(): FakeLayout {
     addNode: (id, a) => attrs.set(id, { ...a }),
     addEdgeWithKey: () => {},
     getNodeAttribute: (id, key) => attrs.get(id)?.[key],
+    mergeNodeAttributes: (id, a) => attrs.set(id, { ...attrs.get(id), ...a }),
     updateEachNodeAttributes: (fn) => { for (const [id, a] of attrs) attrs.set(id, fn(id, a)); },
     updateEachEdgeAttributes: (fn) => { fn("e0", {}); },
     hasNode: (id) => attrs.has(id),

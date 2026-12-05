@@ -167,6 +167,18 @@ test("a layout batch is one graph-wide update, never one event per coordinate, a
   expect(h.events).toEqual(["each"]);
 });
 
+test("a filtered batch updates only its own nodes, one node event each", () => {
+  const h = harness(ring(200));
+  const before = { ...h.graph.getNodeAttributes("n9") };
+  h.canvas.applyPositions(new Float32Array([1, 2, Number.NaN, 4, 5, 6]), ["n3", "n4", "missing"]);
+  expect(h.events).toEqual(["node"]);
+  expect(h.graph.getNodeAttributes("n3")).toMatchObject({ x: 1, y: 2 });
+  expect(h.graph.getNodeAttributes("n9")).toMatchObject({ x: before.x, y: before.y });
+  // A length that does not match the ids is ignored.
+  h.canvas.applyPositions(new Float32Array([7, 8]), ["n3", "n4"]);
+  expect(h.graph.getNodeAttributes("n3")).toMatchObject({ x: 1, y: 2 });
+});
+
 test("non-finite coordinates in a batch leave that node where it was", () => {
   const h = harness(ring(3));
   const before = { ...h.graph.getNodeAttributes("n1") };

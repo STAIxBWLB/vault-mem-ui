@@ -109,7 +109,10 @@ test("bounded ForceAtlas2 matches the weighted layout, preserves pins, and cance
     positions.forEach((value, index) => expect(value).toBeCloseTo(expected.positions()[index]!, 4));
   } }, frames);
   if (layout.state !== "running") throw new Error(layout.reason);
+  // The compute frame only computes; publication takes the next frame and does no compute work there.
   frames.step();
+  expect(batches).toBe(0);
+  expect(frames.step()).toBe(0);
   expect(batches).toBe(1);
   layout.pause();
   expect(frames.pending).toBe(false);

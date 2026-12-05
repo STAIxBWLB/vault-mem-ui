@@ -50,6 +50,7 @@ function fakeCanvas(): Fake {
     addNode: (id, a) => fake.attrs.set(id, { ...a }),
     addEdgeWithKey: (key, _s, _t, a) => fake.edgeAttrs.set(key, { ...a }),
     getNodeAttribute: (id, k) => fake.attrs.get(id)?.[k],
+    mergeNodeAttributes: (id, a) => fake.attrs.set(id, { ...fake.attrs.get(id), ...a }),
     updateEachNodeAttributes: (fn) => { for (const [id, a] of fake.attrs) fake.attrs.set(id, fn(id, a)); },
     updateEachEdgeAttributes: (fn) => {
       for (const [key, a] of fake.edgeAttrs) {

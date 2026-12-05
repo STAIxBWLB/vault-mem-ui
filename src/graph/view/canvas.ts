@@ -32,6 +32,8 @@ export interface GraphLike {
   addEdgeWithKey(key: string, source: string, target: string, attrs: Record<string, unknown>): unknown;
   hasNode(id: string): boolean;
   getNodeAttribute(id: string, name: string): unknown;
+  /** One node; Sigma re-indexes only that node, so a filtered batch costs what it touches. */
+  mergeNodeAttributes(id: string, attrs: Record<string, unknown>): unknown;
   /** One pass over every node; graphology emits a single eachNodeAttributesUpdated that Sigma handles itself. */
   updateEachNodeAttributes(updater: (node: string, attrs: Record<string, unknown>) => Record<string, unknown>, hints?: { attributes?: string[] }): void;
   /** One pass over every edge; graphology emits a single eachEdgeAttributesUpdated that Sigma handles itself. */
@@ -60,7 +62,8 @@ export interface GraphCanvasHandle {
   /** Re-applies reducers after a state change. */
   update(state: GraphViewState): void;
   /** Applies a layout batch (model node order). */
-  applyPositions(positions: ArrayLike<number>): void;
+  /** Positions in model order, or, with `ids`, positions for exactly those nodes in that order. */
+  applyPositions(positions: ArrayLike<number>, ids?: readonly string[]): void;
   focusNode(id: string): void;
   /** Centre the camera on the extent of the selected nodes. */
   focusNodes(ids: readonly string[]): void;
@@ -224,7 +227,15 @@ export function mountGraphCanvas(
       if (visibilityChanged) sigma.refresh();
       else repaint();
     },
-    applyPositions(positions) {
+    applyPositions(positions, ids) {
+      if (ids) {
+        if (positions.length !== ids.length * 2) return;
+        ids.forEach((id, i) => {
+          const x = positions[i * 2]!, y = positions[i * 2 + 1]!;
+          if (graph.hasNode(id) && isUsableCoordinate(x) && isUsableCoordinate(y)) graph.mergeNodeAttributes(id, { x, y });
+        });
+        return;
+      }
       if (positions.length !== model.nodes.length * 2) return;
       const index = nodeIndex;
       graph.updateEachNodeAttributes((node, attrs) => {
