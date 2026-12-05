@@ -8,6 +8,7 @@ section. `## [Unreleased]` holds the work that no release has shipped yet.
 
 ### Added
 
+- `VaultGraphSurface` takes optional host hooks: `focus` to select, center and inspect a note, `onSelectionChange`, `marks` for badges on node labels, and `inspectorActions` for host content in the inspector. Their types (`GraphHostHooks`, `GraphFocusRequest`, `GraphNodeMark`) are exported from `./graph-client`.
 - On static multi-node `acon` hosts the graph lays out through the console's module worker. When that worker cannot start, ForceAtlas2 runs on the main thread in 8 ms frame slices for up to 2,500 visible notes, and the toolbar shows the layout mode (`worker`, `bounded` or `cached`). A layout of a filtered subset is not saved to the position cache.
 
 ## [0.4.0] - 2026-12-04

@@ -702,6 +702,9 @@ body:has(> #vmem-ui-root) {
 .vmem-graph-option { margin-block: 4px; }
 .vmem-graph-panel dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px var(--vmem-space-3); margin: 0; }
 .vmem-graph-panel dt { color: var(--vmem-text-2); }
+.vmem-graph-mark { margin-inline-end: 0.3em; }
+.vmem-graph-host-actions { display: flex; flex-wrap: wrap; gap: var(--vmem-space-2); margin-block: var(--vmem-space-2); }
+.vmem-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .vmem-graph-panel dd { margin-inline-start: 0; overflow-wrap: anywhere; }
 
 .vmem-community-swatch { display: inline-block; width: 1em; height: 1em; border: 1px solid var(--vmem-line); border-radius: 50%; margin-inline-end: var(--vmem-space-2); }

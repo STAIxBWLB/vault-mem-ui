@@ -2,10 +2,10 @@ import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { Notice, WriteDialog } from "../../client/components.tsx";
 import type { Host } from "../../client/host.ts";
 import { createStore } from "../../client/store.ts";
-import type { GraphClientCallbacks } from "../client-types.ts";
+import type { GraphClientCallbacks, GraphHostHooks } from "../client-types.ts";
 import { GraphPanel } from "./GraphView.tsx";
 
-export interface VaultGraphSurfaceProps extends GraphClientCallbacks {
+export interface VaultGraphSurfaceProps extends GraphClientCallbacks, GraphHostHooks {
   host: Host;
   vault?: string;
   /** Same-origin URL of the built panel module, which also runs the layout worker. */

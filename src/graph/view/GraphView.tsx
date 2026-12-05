@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Empty, Notice } from "../../client/components.tsx";
 import { GraphExportButton } from "../../client/graph-export.tsx";
-import type { GraphClientCallbacks } from "../client-types.ts";
+import type { GraphClientCallbacks, GraphHostHooks, GraphNoteTarget } from "../client-types.ts";
 import type { GraphPositions } from "../export.ts";
 import type { SnapshotReply } from "../../client/host.ts";
 import { vaultParam, type ViewProps } from "../../client/views/common.ts";
@@ -96,7 +96,7 @@ export function declaredActions(reply: SnapshotReply): string[] {
 }
 
 interface GraphIntegration {
-  callbacks?: GraphClientCallbacks;
+  callbacks?: GraphClientCallbacks & GraphHostHooks;
   layoutWorkerUrl?: string | URL;
 }
 
@@ -321,6 +321,31 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
   }, [model, store, canvasReady, semanticEdges, moduleUrl, hostWorker, allowBoundedLayout, boundedModel]);
 
   useEffect(() => { canvasRef.current?.update(state); }, [state]);
+  useEffect(() => { if (canvasReady) canvasRef.current?.setMarks(callbacks?.marks); }, [callbacks?.marks, canvasReady]);
+
+  // Host focus: a new key selects the note, reveals it if a filter or view hides it, centres it and opens its inspector.
+  const focusRequest = callbacks?.focus ?? null;
+  useEffect(() => {
+    if (!focusRequest || !canvasReady) return;
+    const { target } = focusRequest;
+    if (target.vault && (vault ?? params.vault) && target.vault !== (vault ?? params.vault)) return;
+    const node = model.nodes.find((item) => item.id === target.id) ?? (target.path ? model.nodes.find((item) => item.relPath === target.path) : undefined);
+    if (!node) return;
+    if (!store.getState().derived.visibleNodeIds.has(node.id)) { store.setMode("global"); store.setProfile({ ...OPEN_PROFILE }); store.setSearch(""); }
+    store.select(node.id);
+    canvasRef.current?.focusNode(node.id);
+    revealInspector(sidebarRef.current);
+    // Only a new key is a new request; the target object may be rebuilt on every host render.
+  }, [focusRequest?.key, canvasReady]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Selection reports: every change after mount, host focus included, and null when cleared.
+  const reportedSelection = useRef<string | null>(state.selectedId);
+  useEffect(() => {
+    if (state.selectedId === reportedSelection.current) return;
+    reportedSelection.current = state.selectedId;
+    const node = state.selectedId ? model.nodes.find((item) => item.id === state.selectedId) : undefined;
+    callbacks?.onSelectionChange?.(node ? noteTarget(node) : null);
+  }, [state.selectedId]); // eslint-disable-line react-hooks/exhaustive-deps
   // A selection made from inside the details column (search results, insights) keeps the focused control in view as
   // the inspector above it grows. Only the column's own scroll moves, never the host page; stacked below the canvas
   // the column does not scroll and nothing moves.
@@ -376,6 +401,7 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
     const id = store.getState().selectedId;
     if (id && key.startsWith("Arrow")) { canvasRef.current?.focusNode(id); revealInspector(sidebarRef.current); }
   };
+  const noteTarget = (node: GraphModel["nodes"][number]): GraphNoteTarget => ({ vault: vault ?? params.vault, path: node.relPath ?? "", id: node.id });
   const openNote = useCallback((id: string) => {
     const node = model.nodes.find((n) => n.id === id);
     if (!node?.relPath) return;
@@ -440,7 +466,7 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
       />
       {/* The inspector comes first, so a clicked note is described without scrolling past the chains or filters. */}
       <aside ref={sidebarRef} className="vmem-graph-sidebar" aria-label="Graph details">
-        <GraphInspector node={state.derived.visibleModel.nodes.find((node) => node.id === state.selectedId) ?? null} model={state.derived.visibleModel} open={openNote} link={link} similar={similarNotes} />
+        <GraphInspector node={selected} model={state.derived.visibleModel} open={openNote} link={link} similar={similarNotes} mark={selected ? callbacks?.marks?.get(selected.id) : undefined} actions={selected && callbacks?.inspectorActions ? callbacks.inspectorActions(noteTarget(selected)) : undefined} />
         {state.mode === "chains" && <GraphChainsPanel model={model} visibleIds={state.derived.visibleNodeIds} chainFocusIds={state.chainFocusIds} hasSupersedes={hasSupersedes} search={state.search} focus={focusChain} open={openNote} />}
         <GraphFilterPanel state={state} store={store} />
         <GraphInsightsPanel model={state.derived.analysisModel} visibleIds={state.derived.visibleNodeIds} select={(id) => store.select(id)} />
