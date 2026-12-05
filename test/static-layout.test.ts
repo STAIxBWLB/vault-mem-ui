@@ -147,8 +147,22 @@ test("the frame after a publication is left to the canvas repaint", () => {
   let guard = 0;
   while (batches === 0 && guard++ < 10_000) frames.step();
   expect(batches).toBe(1);
-  expect(frames.step()).toBeLessThan(BOUNDED_FRAME_MS);
-  expect(frames.step()).toBeGreaterThan(BOUNDED_FRAME_MS);
+  expect(frames.step()).toBeLessThanOrEqual(2);
+  expect(frames.step()).toBe(BOUNDED_FRAME_MS);
+  layout.teardown();
+});
+
+test("a pause during the final publication window takes effect", () => {
+  const frames = fakeFrames(true);
+  const states: string[] = [];
+  let batches = 0;
+  const layout = startBoundedLayout(small, { onPositions() { batches++; }, onState(s) { states.push(s); } }, frames, 1e9);
+  if (layout.state !== "running") throw new Error(layout.reason);
+  for (let i = 0; i < 50_000 && frames.pending; i++) frames.step();
+  expect(batches).toBe(1);
+  layout.pause();
+  expect(states).toEqual(["paused"]);
+  expect(frames.pending).toBe(false);
   layout.teardown();
 });
 
@@ -177,7 +191,7 @@ test("bounded fallback yields before a full dense iteration and rejects more tha
   let batches = 0;
   const layout = startBoundedLayout(graph, { onPositions() { batches++; } }, frames);
   if (layout.state !== "running") throw new Error(layout.reason);
-  expect(frames.step()).toBe(BOUNDED_FRAME_MS + 1);
+  expect(frames.step()).toBe(BOUNDED_FRAME_MS);
   expect(batches).toBe(0);
   expect(frames.pending).toBe(true);
   layout.teardown();

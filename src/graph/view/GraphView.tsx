@@ -272,10 +272,12 @@ function GraphCanvasView({ model, params, navigate, beginWrite, graphSnapshot, e
       },
       onError: (message) => { if (!controller.signal.aborted) store.setLayout({ kind: "error", message }); },
     };
+    // Publication follows the worker's cadence for the full layout input (structural links plus semantic springs),
+    // since each batch repaints the whole canvas.
     // A restart from a filter change keeps a layout the person paused paused, even across a filter that made it
     // unavailable for a while.
     const keepPaused = Boolean(boundedModel) && pausedByPerson.current;
-    const start = boundedModel ? startBoundedLayout(initial, callbacks, undefined, batchIntervalMs(model.edges.length)) : startLayout({
+    const start = boundedModel ? startBoundedLayout(initial, callbacks, undefined, batchIntervalMs(model.edges.length + (semanticEdges?.length ?? 0))) : startLayout({
       ...callbacks,
       moduleUrl: moduleUrl ?? "",
       workerAllowed: moduleUrl ? env.workerAllowed : false,

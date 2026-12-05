@@ -139,17 +139,21 @@ export function startBoundedLayout(graph: LayoutGraph, callbacks: LayoutCallback
     if (state !== "running") return;
     const deadline = frames.now() + BOUNDED_FRAME_MS;
     const previousIterations = iterations;
-    while (frames.now() < deadline) {
+    // Stop before a chunk that would not fit: the last chunk's measured cost is the reserve.
+    let chunkCost = 0;
+    for (;;) {
+      const before = frames.now();
+      if (before + chunkCost >= deadline) break;
       if (!initialized) {
         initialized = initialization.next().done === true;
-        continue;
+      } else if (pending.next().done) {
+        if (streak >= CONVERGED_STREAK || iterations >= limit) {
+          state = "done";
+          break;
+        }
+        pending = iterate();
       }
-      if (!pending.next().done) continue;
-      if (streak >= CONVERGED_STREAK || iterations >= limit) {
-        state = "done";
-        break;
-      }
-      pending = iterate();
+      chunkCost = frames.now() - before;
     }
     unpublished ||= iterations !== previousIterations;
     if (state === "done" && !unpublished) callbacks.onState?.("done");
@@ -164,7 +168,8 @@ export function startBoundedLayout(graph: LayoutGraph, callbacks: LayoutCallback
   return {
     state: "running",
     pause() {
-      if (state !== "running") return;
+      // The final batch may still be waiting for its publication; that window is pausable too.
+      if (state !== "running" && !(state === "done" && unpublished)) return;
       state = "paused";
       cancel();
       callbacks.onState?.("paused");
