@@ -2,9 +2,33 @@
 
 Web UI for [vmem](https://github.com/STAIxBWLB/vault-mem): a standalone browser app and an `acon` console panel over the same vault provider, with a graph view. Part of the ahub family.
 
-## Status
+## Install
 
-Not published yet. The repository contains the package scaffold, checks, standalone host command, client panels and `acon` console plugin. The design is tracked in this repository's issues.
+Choose one route. Standalone use needs Bun 1.4.2 or later. For Suite, use Bun 1.4.4 or later. Configure [vmem](https://github.com/STAIxBWLB/vault-mem#install) separately to access a vault.
+
+### Standalone install
+
+```sh
+bun add -g @staix/vault-mem-ui
+vmem-ui --help
+```
+
+### Install with asuite
+
+With [Agent Suite](https://github.com/STAIxBWLB/agent-suite#install) on macOS or Linux, preview the selection, then install and check which executable your shell finds.
+
+```sh
+asuite install vmem-ui --dry-run
+asuite install vmem-ui
+command -v vmem-ui
+vmem-ui --help
+```
+
+Keep `$HOME/.local/bin` on `PATH`. If another copy takes precedence, check its location before updating. Use `asuite update vmem-ui` for the Suite-managed copy. For an optional console panel, preview `asuite sync --tools vmem-ui --hosts console`. Add `--apply` only after checking the plan.
+
+## Use
+
+Run `vmem-ui` for the standalone browser interface.
 
 The graph panel loads the vmem provider's paged graph snapshot and offers a Sigma canvas, ForceAtlas2 in the panel's own module worker, local view, shortest path, pins and level of detail above 30,000 edges. Older providers without graph snapshots show "Graph not available". On static multi-node hosts the panel uses the console's module worker when available. If it cannot start, the panel can lay out filtered graphs on the main thread.
 
